@@ -6,9 +6,12 @@ if [ "$(readlink "$fallback" || true)" = /usr/share/px13-battery/settings-px13.d
     unlink "$fallback"
 fi
 if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
-if [ "$1" = purge ]; then
-    deb-systemd-helper purge px13-battery.service
-    rm -f /etc/px13/battery.conf
-else
-    deb-systemd-helper mask px13-battery.service
-fi
+for unit in px13-battery.service px13-battery-resume.service px13-battery-watch.service; do
+    if [ "$1" = purge ]; then
+        deb-systemd-helper purge "$unit"
+    else
+        deb-systemd-helper mask "$unit"
+    fi
+done
+rm -f /run/px13-battery.full
+if [ "$1" = purge ]; then rm -f /etc/px13/battery.conf; fi

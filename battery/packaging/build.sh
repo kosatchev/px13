@@ -16,11 +16,11 @@ for script in preinst postinst prerm postrm; do
 done
 install -m 0755 build/px13-battery "$root/usr/libexec/"
 install -m 0644 build/release/kcm_px13_battery.so "$root/$plugin/"
-install -m 0644 packaging/px13-battery.service "$root/usr/lib/systemd/system/"
+install -m 0644 packaging/px13-battery*.service "$root/usr/lib/systemd/system/"
 install -m 0644 ../dial/src/settings-px13.desktop "$root/usr/share/px13-battery/"
 install -m 0644 README.md "$root/usr/share/doc/px13-battery/"
 install -m 0644 ../keyboard/driver/upstream/GPL-2.0 "$root/usr/share/doc/px13-battery/copyright"
-deb=px13-battery_0.1.0_amd64.deb
+deb=px13-battery_0.1.1_amd64.deb
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"

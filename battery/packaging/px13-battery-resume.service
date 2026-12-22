@@ -1,0 +1,26 @@
+[Unit]
+Description=Restore the active PX13 charge threshold on wake
+Before=sleep.target
+StopWhenUnneeded=yes
+ConditionPathExists=/etc/px13/battery.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStopSec=15s
+ExecCondition=/bin/sh -c '! systemctl is-enabled --quiet px13-charge-80.service && ! systemctl is-active --quiet px13-charge-80.service'
+ExecStart=/bin/sh -c ':'
+ExecStop=/usr/libexec/px13-battery resume
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=sleep.target

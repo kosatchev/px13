@@ -13,6 +13,11 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QTimer>
+#include <QSpinBox>
+#include <QSignalBlocker>
+#ifndef PX13_LOCAL
+#include "powerdevil.h"
+#endif
 #include <QVBoxLayout>
 
 using namespace battery;
@@ -62,6 +67,9 @@ public:
 struct Sample {
     fs::path file;
     int current=100;
+    bool temporary=false;
+    bool isFull() const {return temporary;}
+    void markFull(bool v) {temporary=v;}
     Config load() const { return readConfig(file); }
     void store(Config c) { saveConfig(file,c); }
     void identify() const {}
@@ -81,6 +89,7 @@ class BatteryModule final : public KCModule {
     Config saved,draft;
     QCheckBox *enabled;
     QButtonGroup *levels;
+    QSpinBox *limit;
     QLabel *capacity,*threshold,*hint,*result;
     Gauge *gauge;
     QPushButton *full,*restore;
@@ -92,6 +101,7 @@ class BatteryModule final : public KCModule {
         bool change=valid && !busy;
         enabled->setEnabled(change && (current>=0 || saved.enabled));
         for (auto *button:levels->buttons()) button->setEnabled(change && draft.enabled && current>=0);
+        limit->setEnabled(change && draft.enabled && current>=0);
         bool ready=change && current>=0 && draft==saved;
         full->setText(saved.enabled && saved.limit<100 ? "100% до перезагрузки" : "Установить 100%");
         full->setEnabled(ready && current!=100);
@@ -100,17 +110,33 @@ class BatteryModule final : public KCModule {
         if (!valid) hint->setText("Проверьте файл настройки. Автоматическая запись пропущена.");
         else if (current<0) hint->setText("Порог BAT0 недоступен. Проверьте поддержку управления зарядкой.");
         else if (draft!=saved)
-            hint->setText(draft.enabled ? QString("«Применить» установит %1% сейчас и при загрузке.").arg(draft.limit)
-                : "«Применить» отключит восстановление при загрузке. Текущий порог сохранится.");
+            hint->setText(draft.enabled ? QString("«Применить» установит %1% сейчас, при загрузке и после сна.").arg(draft.limit)
+                : "Синхронизация и восстановление отключатся. Чтобы снять текущий порог, установите 100%.");
         else if (!saved.enabled)
-            hint->setText("При загрузке PX13 не меняет порог. Кнопка «Установить 100%» снимает ограничение сейчас.");
+            hint->setText("Синхронизация выключена. «Установить 100%» снимает текущее ограничение.");
         else if (current!=saved.limit)
-            hint->setText(QString("При следующей загрузке PX13 установит %1%. Можно вернуть порог сейчас.").arg(saved.limit));
-        else hint->setText("PX13 применяет выбранный порог один раз при загрузке. Временная полная зарядка не меняет сохранённый порог.");
+            hint->setText(QString("Сохранено %1%. Текущий порог отличается. Можно вернуть сохранённое значение.").arg(saved.limit));
+        else hint->setText("Изменения из KDE сохраняются для следующих загрузок. Кнопка «100% до перезагрузки» действует временно.");
         setNeedsSave(draft!=saved);
         setRepresentsDefaults(draft==Config{});
     }
     void sample() {
+        if (!busy) {
+            try {
+                auto latest=device.load();
+                if (!valid || latest!=saved) {
+                    const bool clean=!valid || draft==saved;
+                    valid=true;
+                    saved=latest;
+                    if (clean) showConfig(latest);
+                    result->setText(clean ? "Порог обновлён из системных настроек." :
+                        "Порог изменён извне. Ваш выбор ещё не применён.");
+                }
+            } catch (const std::exception &e) {
+                valid=false;
+                result->setText(QString::fromUtf8(e.what()));
+            }
+        }
         int level=-1;
         QString state;
         current=-1;
@@ -137,7 +163,11 @@ class BatteryModule final : public KCModule {
     void showConfig(Config c) {
         draft=c;
         enabled->setChecked(c.enabled);
-        levels->button(c.limit)->setChecked(true);
+        QSignalBlocker block(limit);
+        limit->setValue(c.limit);
+        levels->setExclusive(false);
+        for (auto *button:levels->buttons()) button->setChecked(levels->id(button)==c.limit);
+        levels->setExclusive(true);
         refresh();
     }
     void complete(bool ok,Config pending,QString message) {
@@ -150,7 +180,7 @@ class BatteryModule final : public KCModule {
         if (busy || !valid) return;
         const bool saving=cmd=="save";
         const Config pending=saving ? draft : saved;
-        const auto success=saving ? (pending.enabled ? "Порог применён и сохранён." : "Восстановление при загрузке отключено.")
+        const auto success=saving ? (pending.enabled ? "Порог применён и сохранён." : "Синхронизация и восстановление отключены.")
             : (cmd=="full" ? "Порог изменён на 100%." : "Сохранённый порог применён.");
         busy=true;
         refresh();
@@ -165,6 +195,10 @@ class BatteryModule final : public KCModule {
         }
 #else
         auto *proc=new QProcess(QCoreApplication::instance());
+        connect(proc,&QProcess::finished,proc,[saving,pending](int rc,QProcess::ExitStatus exit){
+            if (rc!=0 || exit!=QProcess::NormalExit || (saving && !pending.enabled)) return;
+            refreshPowerDevil(QDBusConnection::sessionBus());
+        });
         result->setText("Ожидание подтверждения прав администратора…");
         connect(proc,&QProcess::errorOccurred,this,[this,pending,proc](auto err){
             if (err==QProcess::FailedToStart) {
@@ -217,7 +251,7 @@ public:
         threshold=label("");
         threshold->setObjectName("threshold");
         layout->addSpacing(14);
-        enabled=new QCheckBox("Применять порог при загрузке");
+        enabled=new QCheckBox("Сохранять порог KDE и восстанавливать после загрузки и сна");
         enabled->setObjectName("enabled");
         layout->addWidget(enabled,0,Qt::AlignHCenter);
         auto *row=new QHBoxLayout;
@@ -232,6 +266,13 @@ public:
             row->addWidget(b);
         }
         row->addStretch();
+        limit=new QSpinBox;
+        limit->setObjectName("limit");
+        limit->setAccessibleName("Порог зарядки");
+        limit->setRange(50,100);
+        limit->setSuffix("%");
+        limit->setKeyboardTracking(false);
+        row->insertWidget(row->count()-1,limit);
         layout->addLayout(row);
         hint=label("");
         hint->setMinimumHeight(hint->fontMetrics().lineSpacing()*3);
@@ -249,7 +290,11 @@ public:
         result->setMinimumHeight(result->fontMetrics().lineSpacing()*2);
         layout->addStretch();
         connect(enabled,&QCheckBox::clicked,this,[this](bool on){draft.enabled=on;result->clear();refresh();});
-        connect(levels,&QButtonGroup::idClicked,this,[this](int n){draft.limit=n;result->clear();refresh();});
+        connect(levels,&QButtonGroup::idClicked,limit,&QSpinBox::setValue);
+        connect(limit,&QSpinBox::valueChanged,this,[this](int n){
+            result->clear();
+            showConfig({draft.enabled,n});
+        });
         connect(full,&QPushButton::clicked,this,[this]{request("full");});
         connect(restore,&QPushButton::clicked,this,[this]{request("restore");});
         connect(&ticker,&QTimer::timeout,this,&BatteryModule::sample);

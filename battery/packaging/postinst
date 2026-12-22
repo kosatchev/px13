@@ -11,11 +11,17 @@ elif [ ! -e "$fallback" ] && [ ! -L "$fallback" ]; then
     ln -s "$target" "$fallback"
 fi
 if [ "$1" = triggered ]; then exit 0; fi
-unit=px13-battery.service
-deb-systemd-helper unmask "$unit"
-if deb-systemd-helper --quiet was-enabled "$unit"; then
-    deb-systemd-helper enable "$unit"
-else
-    deb-systemd-helper update-state "$unit"
+for unit in px13-battery.service px13-battery-resume.service px13-battery-watch.service; do
+    deb-systemd-helper unmask "$unit"
+    if deb-systemd-helper --quiet was-enabled "$unit"; then
+        deb-systemd-helper enable "$unit"
+    else
+        deb-systemd-helper update-state "$unit"
+    fi
+done
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if systemctl is-enabled --quiet px13-battery-watch.service; then
+        deb-systemd-invoke restart px13-battery-watch.service
+    fi
 fi
-if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi

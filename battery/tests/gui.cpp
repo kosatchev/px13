@@ -7,6 +7,7 @@
 #include <QTemporaryDir>
 #include <QFile>
 #include <QLabel>
+#include <QSpinBox>
 #include <QDir>
 #define CHECK(x) do { if(!(x)) qFatal("Line %d",__LINE__); } while(false)
 
@@ -24,6 +25,8 @@ int main(int argc,char **argv) {
     CHECK(m);
     auto *page=m->widget();
     auto *on=page->findChild<QCheckBox*>("enabled");
+    auto *box=page->findChild<QSpinBox*>("limit");
+    CHECK(box);
     auto *limit=page->findChild<QPushButton*>("limit85");
     auto *full=page->findChild<QPushButton*>("full");
     auto *back=page->findChild<QPushButton*>("restore");
@@ -50,6 +53,24 @@ int main(int argc,char **argv) {
     limit->click();
     m->save();
     CHECK(text->text().endsWith("85%") && battery::readLine(file)=="on 85");
+    // External sync while the page is hidden. Preserve a local edit on conflict.
+    battery::saveConfig(file,{true,78});
+    page->hide();
+    page->show();
+    app.processEvents();
+    CHECK(box->value()==78 && !m->needsSave());
+    box->setValue(83);
+    CHECK(m->needsSave());
+    battery::saveConfig(file,{true,82});
+    page->hide();
+    page->show();
+    app.processEvents();
+    CHECK(box->value()==83 && m->needsSave());
+    m->save();
+    CHECK(battery::readLine(file)=="on 83");
+    limit->click();
+    m->save();
+    CHECK(battery::readLine(file)=="on 85");
     on->click();
     m->save();
     CHECK(text->text().endsWith("85%") && battery::readLine(file)=="off 85");

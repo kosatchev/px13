@@ -24,13 +24,17 @@ test ! -e config/battery.conf
 state 80 "on 80"
 "$ctl" full "on 80"
 state 100 "on 80"
+test -f temporary-full
+"$ctl" resume
+state 100 "on 80"
+mv temporary-full previous-boot
 "$ctl" boot
 state 80 "on 80"
 "$ctl" save "on 85" "on 80"
 "$ctl" full "on 85"
 "$ctl" restore "on 85"
 state 85 "on 85"
-reject save "on 75" "on 85"
+reject save "on 49" "on 85"
 reject full "on 80"
 reject boot extra
 echo Unknown > dmi/board_name

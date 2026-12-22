@@ -1,0 +1,28 @@
+[Unit]
+Description=Remember external BAT0 threshold writes while PX13 sync is enabled
+After=px13-battery.service systemd-udev-trigger.service
+Before=display-manager.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+ExecCondition=/bin/sh -c '! systemctl is-enabled --quiet px13-charge-80.service && ! systemctl is-active --quiet px13-charge-80.service'
+ExecStart=/usr/libexec/px13-battery watch
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full
+ReadWritePaths=/etc/px13
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

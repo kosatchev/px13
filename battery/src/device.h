@@ -14,11 +14,13 @@ inline const fs::path configPath="config/battery.conf";
 inline const fs::path bat="BAT0";
 inline const fs::path dmi="dmi";
 inline constexpr char lockPath[]="test.lock";
+inline const fs::path fullPath="temporary-full";
 #else
 inline const fs::path configPath="/etc/px13/battery.conf";
 inline const fs::path bat="/sys/class/power_supply/BAT0";
 inline const fs::path dmi="/sys/class/dmi/id";
 inline constexpr char lockPath[]="/run/px13-battery.lock";
+inline const fs::path fullPath="/run/px13-battery.full";
 #endif
 inline const fs::path thresholdPath=bat/"charge_control_end_threshold";
 
@@ -48,6 +50,12 @@ inline void saveConfig(const fs::path &path,Config config) {
 }
 
 struct Device {
+    bool isFull() const { return fs::exists(fullPath); }
+    void markFull(bool full) {
+        if (!full) { fs::remove(fullPath); return; }
+        int fd=open(fullPath.c_str(),O_CREAT|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0644);
+        require(fd>=0 && close(fd)==0,"Не удалось отметить временную зарядку");
+    }
     Config load() const { return readConfig(configPath); }
     void store(Config c) { saveConfig(configPath,c); }
     void identify() const {

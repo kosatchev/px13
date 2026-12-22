@@ -9,6 +9,9 @@ template<class F> void reject(F fn) {
 }
 struct Fake {
     Config saved;
+    bool full=false;
+    bool isFull() const {return full;}
+    void markFull(bool value) {full=value;}
     int now=100,writes=0,waits=0,reads=0,delay=0;
     bool broken=false,refuse=false,mismatch=false,storeFail=false,other=false,foreign=false;
     void identify() {require(!foreign,"DMI");}
@@ -28,9 +31,9 @@ struct Fake {
     }
 };
 int main(){
-    for (auto value:{"on 0","on 81","on 99","enabled 80","on 080","on 80 ","on 101","off -1","on 80\non 85",""})
+    for (auto value:{"on 0","on 49","on 101","enabled 80","on 080","on 80 ","on 101","off -1","on 80\non 85",""})
         reject([&]{ Config::parse(value); });
-    for (int n:{80,85,100}) {
+    for (int n:{50,72,80,85,98,100}) {
         Config c{true,n};
         CHECK(Config::parse(c.encode())==c);
         Fake f;
@@ -44,6 +47,12 @@ int main(){
         t.temporary(false,c);
         CHECK(f.now==n);
         t.temporary(true,c);
+        t.importWrite();
+        CHECK(f.saved==c);
+        f.now=80;
+        t.boot(true);
+        CHECK(f.now==100);
+        f.full=false; // fresh /run on reboot
         f.delay=35;
         f.waits=0;
         t.boot();
