@@ -1,0 +1,10 @@
+Package: px13-gpu
+Version: 0.1.0
+Architecture: amd64
+Section: admin
+Priority: optional
+Maintainer: PX13 local build <px13@localhost>
+Depends: libc6 (>= 2.38), libstdc++6, libgcc-s1, libsystemd0 (>= 255), systemd, init-system-helpers, dbus, pkexec, upower, systemsettings, qt6-base (>= 6.12), kf6-kcmutils (>= 6.33), kf6-kcoreaddons (>= 6.33)
+Suggests: power-profiles-daemon
+Description: ASUS PX13 AMDGPU AC profile controls for KDE neon
+ Event-driven service and settings module. Frequency control defaults to off.

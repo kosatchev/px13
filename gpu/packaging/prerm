@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|upgrade|deconfigure)
+        if [ -d /run/systemd/system ]; then
+            deb-systemd-invoke stop px13-gpud.service
+            if systemctl is-active --quiet px13-gpud.service; then exit 1; fi
+        fi
+        if [ -e /run/px13-gpu/transaction ]; then
+            /usr/libexec/px13-gpud --restore
+        fi
+        ;;
+esac

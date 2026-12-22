@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+dir=/usr/share/systemsettings/categories
+fallback="$dir/settings-px13-gpu.desktop"
+target=/usr/share/px13-gpu/settings-px13.desktop
+case "$1" in configure|triggered|abort-upgrade|abort-remove) ;; *) exit 0 ;; esac
+if [ -f "$dir/settings-px13.desktop" ]; then
+    if [ "$(readlink "$fallback" || true)" = "$target" ]; then unlink "$fallback"; fi
+elif [ ! -e "$fallback" ] && [ ! -L "$fallback" ]; then
+    ln -s "$target" "$fallback"
+fi
+if [ "$1" = triggered ]; then exit 0; fi
+unit=px13-gpud.service
+deb-systemd-helper unmask "$unit"
+if deb-systemd-helper --quiet was-enabled "$unit"; then
+    deb-systemd-helper enable "$unit"
+else
+    deb-systemd-helper update-state "$unit"
+fi
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if systemctl is-enabled --quiet "$unit"; then
+        deb-systemd-invoke restart "$unit"
+    fi
+fi
