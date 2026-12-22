@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+case "$1" in install|upgrade) ;; *) exit 0 ;; esac
+if [ -d /run/systemd/system ] && {
+    systemctl is-enabled --quiet px13-charge-80.service ||
+    systemctl is-active --quiet px13-charge-80.service
+}; then
+    echo "PX13: old px13-charge-80.service is enabled or active. Resolve this conflict first." >&2
+    exit 1
+fi

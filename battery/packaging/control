@@ -1,0 +1,9 @@
+Package: px13-battery
+Version: 0.1.0
+Architecture: amd64
+Section: admin
+Priority: optional
+Maintainer: PX13 local build <px13@localhost>
+Depends: libc6 (>= 2.38), libstdc++6, libgcc-s1, systemd, init-system-helpers, pkexec, systemsettings, qt6-base (>= 6.12), kf6-kcmutils (>= 6.33), kf6-kcoreaddons (>= 6.33)
+Description: ASUS ProArt PX13 BAT0 charge limit settings for KDE neon
+ Apply an optional battery threshold at boot and allow temporary full charging.

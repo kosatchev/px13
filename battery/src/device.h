@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "control.h"
+#include <filesystem>
+#include <fstream>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace battery {
+namespace fs=std::filesystem;
+#ifdef PX13_FIXTURE
+inline const fs::path configPath="config/battery.conf";
+inline const fs::path bat="BAT0";
+inline const fs::path dmi="dmi";
+inline constexpr char lockPath[]="test.lock";
+#else
+inline const fs::path configPath="/etc/px13/battery.conf";
+inline const fs::path bat="/sys/class/power_supply/BAT0";
+inline const fs::path dmi="/sys/class/dmi/id";
+inline constexpr char lockPath[]="/run/px13-battery.lock";
+#endif
+inline const fs::path thresholdPath=bat/"charge_control_end_threshold";
+
+inline std::string readLine(const fs::path &path) {
+    std::ifstream f(path);
+    require(f.good(),"Не удалось прочитать параметр BAT0 или файл конфигурации");
+    char buf[128];
+    f.read(buf,sizeof buf);
+    require(f.eof() && f.gcount()>0 && !f.bad(),"Пустой или слишком длинный параметр");
+    std::string s(buf,f.gcount());
+    if (s.back()=='\n') s.pop_back();
+    return s;
+}
+inline Config readConfig(const fs::path &path) {
+    return fs::exists(path) ? Config::parse(readLine(path)) : Config{};
+}
+inline void saveConfig(const fs::path &path,Config config) {
+    auto line=config.encode()+"\n";
+    auto tmp=path.string()+".XXXXXX";
+    int fd=mkstemp(tmp.data());
+    require(fd>=0,"Не удалось создать файл настройки");
+    bool ok=fchmod(fd,0644)==0 && write(fd,line.data(),line.size())==ssize_t(line.size()) && fsync(fd)==0;
+    if (close(fd)!=0 || !ok || rename(tmp.c_str(),path.c_str())!=0) {
+        unlink(tmp.c_str());
+        throw std::runtime_error("Не удалось сохранить порог");
+    }
+}
+
+struct Device {
+    Config load() const { return readConfig(configPath); }
+    void store(Config c) { saveConfig(configPath,c); }
+    void identify() const {
+        require(readLine(dmi/"sys_vendor")=="ASUS" &&
+                readLine(dmi/"product_name")=="ProArt PX13 HN7306EA" &&
+                readLine(dmi/"board_name")=="HN7306EA","Неизвестная модель ноутбука");
+    }
+    bool ready() const {return fs::exists(thresholdPath);}
+    int threshold() const {
+        require(ready(),"BAT0 не предоставляет порог зарядки");
+        require(readLine(bat/"type")=="Battery" && readLine(bat/"present")=="1",
+                "Не удалось подтвердить наличие BAT0");
+        return percent(readLine(thresholdPath));
+    }
+    void settle() const { usleep(250000); }
+    void writeThreshold(int value) {
+        require(value>=0 && value<=100,"Порог вне допустимых границ");
+        const auto text=std::to_string(value)+"\n";
+        int fd=open(thresholdPath.c_str(),O_WRONLY|O_TRUNC|O_NOFOLLOW|O_CLOEXEC);
+        require(fd>=0,"Нет доступа к порогу BAT0");
+        ssize_t count=write(fd,text.data(),text.size());
+        require(close(fd)==0 && count==ssize_t(text.size()),"Драйвер отклонил порог зарядки");
+    }
+};
+}

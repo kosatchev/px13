@@ -1,0 +1,24 @@
+[Unit]
+Description=Apply the saved PX13 BAT0 end threshold once at boot
+After=systemd-modules-load.service systemd-udev-trigger.service
+Before=display-manager.service
+ConditionPathExists=/etc/px13/battery.conf
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15s
+ExecCondition=/bin/sh -c '! systemctl is-enabled --quiet px13-charge-80.service && ! systemctl is-active --quiet px13-charge-80.service'
+ExecStart=/usr/libexec/px13-battery boot
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target
