@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+case "$1" in install|upgrade) ;; *) exit 0 ;; esac
+fail() { echo "PX13: $*" >&2; exit 1; }
+dmi=/sys/class/dmi/id
+[ "$(uname -r)" = 7.0.0-56-generic ] || fail "requires 7.0.0-56-generic"
+[ "$(cat "$dmi/sys_vendor")" = ASUS ] &&
+[ "$(cat "$dmi/product_name")" = "ProArt PX13 HN7306EA" ] &&
+[ "$(cat "$dmi/board_name")" = HN7306EA ] &&
+[ "$(cat "$dmi/bios_version")" = HN7306EA.310 ] || fail "unsupported hardware or BIOS"
+echo "5db5f363a778f62f3aaa9825c13f28f08f3157a71aab04b21dbbe4bf28e4afb8  /sys/firmware/acpi/tables/DSDT" | sha256sum -c - || fail "DSDT mismatch"
+[ "$(cat /sys/module/module/parameters/sig_enforce)" = N ] &&
+grep -qF '[none]' /sys/kernel/security/lockdown || fail "unsigned module prohibited or policy unknown"
+if [ -d /sys/firmware/efi ]; then
+    sb=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+    [ "$(od -An -j4 -N1 -tu1 "$sb" | tr -d ' ')" = 0 ] || fail "Secure Boot enabled or unknown"
+fi
+case "$(modinfo -n asus_wmi)" in
+    */kernel/drivers/platform/x86/asus-wmi.ko*|*/updates/px13/asus-wmi.ko) ;;
+    *) fail "conflicting asus-wmi module" ;;
+esac

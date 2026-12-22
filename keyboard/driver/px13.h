@@ -3,7 +3,11 @@
 #include <linux/hex.h>
 #include <linux/capability.h>
 
+#ifdef PX13_PACKAGE
+static bool px13_pwm = true;
+#else
 static bool px13_pwm;
+#endif
 module_param(px13_pwm, bool, 0444);
 MODULE_PARM_DESC(px13_pwm, "Enable experimental HN7306EA.310 keyboard PWM");
 

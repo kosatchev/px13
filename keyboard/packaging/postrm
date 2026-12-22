@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|disappear)
+        k=7.0.0-56-generic
+        if [ -f "/lib/modules/$k/kernel/drivers/platform/x86/asus-wmi.ko.zst" ]; then
+            depmod -a "$k"
+            update-initramfs -u -k "$k"
+        fi
+        echo "PX13: reboot to return to the stock module."
+        ;;
+esac
+if [ "$1" = purge ]; then
+    rm -f /var/lib/px13-keyboard/profile
+    rmdir /var/lib/px13-keyboard 2>/dev/null || true
+fi

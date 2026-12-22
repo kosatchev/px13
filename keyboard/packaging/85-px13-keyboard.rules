@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="asus::kbd_backlight", TEST=="px13_steps", RUN+="/usr/libexec/px13-keyboard-control restore"

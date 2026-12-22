@@ -133,6 +133,16 @@ class KeyboardModule final : public KCModule {
     QTimer ticker;
     QElapsedTimer elapsed;
 
+#ifdef PX13_SYSTEM
+    void request(QProcess *proc, QStringList args) {
+#ifdef PX13_MOCK
+        proc->start(helper,args);
+#else
+        args.prepend(helper);
+        proc->start("/usr/bin/pkexec",args);
+#endif
+    }
+#endif
     void refresh() {
         QSignalBlocker block(percent);
         const int n=draft.selected;
@@ -222,21 +232,34 @@ class KeyboardModule final : public KCModule {
             if (exit==QProcess::NormalExit) {
                 switch (rc) {
                 case Restored: finish(QString("Проба %1% завершена. Исходная яркость восстановлена.").arg(n)); return;
-                case Refused: finish("Проба отменена. Проверьте модель, BIOS и штатный уровень подсветки."); return;
+                case Refused: finish("Проба отменена. Проверьте режим драйвера и доступность подсветки."); return;
+                case 5: finish("Устройство занято или профиль недоступен."); return;
                 case Interrupted: finish("Проба прервана. Возврат исходного уровня подтверждён."); return;
                 case 126: case 127: finish("Доступ не предоставлен. Проба не началась."); return;
                 }
             }
             finish("Возврат не подтверждён. Проверьте подсветку и выберите штатный уровень клавишей.");
         });
+#ifdef PX13_SYSTEM
+        request(proc,{"trial",QString::number(n)});
+#else
         proc->start("/usr/bin/pkexec",{helper,QString::number(n)});
+#endif
     }
 
 public:
     KeyboardModule(QObject *parent,const KPluginMetaData &data) : KCModule(parent,data) {
+#ifdef PX13_MOCK
+        helper=QCoreApplication::applicationDirPath()+"/control-mock";
+        file="state/profile";
+#elif defined(PX13_SYSTEM)
+        helper="/usr/libexec/px13-keyboard-control";
+        file="/var/lib/px13-keyboard/profile";
+#else
         const QDir build(QDir::cleanPath(QFileInfo(data.fileName()).absolutePath()+"/../../../.."));
         helper=build.filePath("px13-keyboard-trial");
         file=qEnvironmentVariable("PX13_KEYBOARD_CONFIG",build.filePath("../.local/brightness"));
+#endif
         auto *layout=new QVBoxLayout(widget());
         layout->setSpacing(12);
         layout->addStretch(1);
@@ -292,8 +315,13 @@ public:
         row->addLayout(tools);
         row->addStretch();
         layout->addWidget(editor);
+#ifdef PX13_SYSTEM
+        label("«Применить» меняет шаги Fn для всех пользователей. Выключение добавляется автоматически. Для временной проверки нажмите «Проба».");
+#else
         label("На схеме яркость показана условно. «Применить» сохраняет список и выбор в проекте.");
+#endif
         test=new QPushButton(QIcon::fromTheme("input-keyboard"),"Проба на 10 секунд");
+        test->setObjectName("trial");
         test->setAutoDefault(false);
         layout->addWidget(test,0,Qt::AlignHCenter);
         status=label("Для пробы KDE запросит права администратора.");
@@ -317,17 +345,84 @@ public:
         connect(test,&QPushButton::clicked,this,&KeyboardModule::startTrial);
         load();
     }
-    void defaults() override { draft=Presets{}; rebuild(); }
+    void defaults() override { if (editor->isEnabled()) { draft=Presets{}; rebuild(); } }
     void load() override {
+#ifdef PX13_SYSTEM
+#ifdef PX13_MOCK
+        QFile input("led/px13_steps");
+#else
+        QFile input("/sys/class/leds/asus::kbd_backlight/px13_steps");
+#endif
+        const bool active=input.open(QIODevice::ReadOnly);
+        test->setEnabled(active);
+        editor->setEnabled(active);
+        saved=Presets{};
+        QFile profile(file);
+        const auto lines=profile.open(QIODevice::ReadOnly) ? profile.read(330).split('\n') : QList<QByteArray>{};
+        const auto csv=active ? input.read(320).trimmed() : lines.value(0);
+        if (!csv.isEmpty()) {
+            QList<int> levels;
+            for (auto v:csv.split(',')) {
+                const int n=v.toInt();
+                if (codeFor(n)<0 || (!levels.isEmpty() && n<=levels.last())) {
+                    levels.clear();
+                    break;
+                }
+                levels.append(n);
+            }
+            int chosen=lines.value(1).toInt();
+            if (!levels.isEmpty()) {
+                if (!levels.contains(chosen)) chosen=levels.contains(defaultPercent) ? defaultPercent : levels.first();
+                saved={levels,chosen};
+            }
+        }
+        status->setText(active ? "Драйвер PX13 активен. Для изменений KDE запросит права администратора."
+            : "Драйвер PX13 не активен. После установки перезагрузитесь с ядром 7.0.0-56-generic. Проверьте модель и версию BIOS.");
+#else
         QFile input(file);
         saved=Presets{};
         if (input.exists() && (!input.open(QIODevice::ReadOnly) || input.size()>4096 ||
             !Presets::decode(input.readAll(),saved)))
             status->setText("Список не читается. Показаны исходные уровни.");
+#endif
         draft=saved;
         rebuild();
     }
     void save() override {
+#ifdef PX13_SYSTEM
+        if (!editor->isEnabled()) {
+            status->setText("Сейчас применение недоступно. Дождитесь окончания пробы или проверьте драйвер.");
+            setNeedsSave(draft!=saved);
+            return;
+        }
+        QStringList steps;
+        for (int n:draft.values) steps << QString::number(n);
+        const Presets pending=draft;
+        auto *proc=new QProcess(QCoreApplication::instance());
+        editor->setEnabled(false);
+        test->setEnabled(false);
+        status->setText("Ожидание подтверждения KDE…");
+        connect(proc,&QProcess::errorOccurred,this,[this,proc](QProcess::ProcessError e) {
+            if (e==QProcess::FailedToStart) {
+                finish("Ошибка запуска pkexec.");
+                refresh();
+                proc->deleteLater();
+            }
+        });
+        connect(proc,&QProcess::finished,proc,&QObject::deleteLater);
+        connect(proc,&QProcess::finished,this,[this,pending](int rc,QProcess::ExitStatus exit) {
+            if (exit==QProcess::NormalExit && !rc) {
+                saved=pending;
+                finish("Шаги Fn применены и сохранены.");
+            } else if (rc==126 || rc==127) {
+                finish("Доступ не предоставлен. Изменения не сохранены.");
+            } else {
+                finish("Сохранение не подтверждено. Проверьте текущий список и состояние драйвера.");
+            }
+            refresh();
+        });
+        request(proc,{"save",steps.join(','),QString::number(pending.selected)});
+#else
         const auto content=draft.encode();
         QSaveFile out(file);
         if (!out.open(QIODevice::WriteOnly) ||
@@ -338,6 +433,7 @@ public:
         }
         saved=draft;
         refresh();
+#endif
     }
 };
 K_PLUGIN_CLASS_WITH_JSON(KeyboardModule,"metadata.json")

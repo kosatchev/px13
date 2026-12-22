@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case "$1" in configure|abort-upgrade|abort-remove|abort-deconfigure) ;; *) exit 0 ;; esac
+k=7.0.0-56-generic
+depmod -a "$k"
+case "$(modinfo -k "$k" -n asus_wmi)" in
+    */updates/px13/asus-wmi.ko) ;;
+    *) echo "PX13: module priority conflict" >&2; exit 1 ;;
+esac
+update-initramfs -u -k "$k"
+echo "PX13: reboot into $k to activate keyboard settings."

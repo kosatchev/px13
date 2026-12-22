@@ -19,5 +19,6 @@ build/test
 cp upstream/asus-wmi.{c,h} steps.h transaction.h px13.h build/module/
 patch --batch --fuzz=0 -d build/module -p1 < patches/px13.patch
 echo 'obj-m += asus-wmi.o' > build/module/Kbuild
+if [[ ${1:-} == package ]]; then echo "ccflags-y += -DPX13_PACKAGE" >> build/module/Kbuild; fi
 make -C "/usr/src/linux-headers-$kernel" M="$PWD/build/module" ARCH=x86 \
     CROSS_COMPILE=x86_64-linux-gnu- CC="$cc" HOSTCC="$cc" W=1 modules

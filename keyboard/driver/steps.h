@@ -36,7 +36,7 @@ static int parse_steps(const char *s, size_t n, struct px13_steps *out)
 }
 
 /* direction 0 cycles, +1 and -1 saturate. Off is implicit. */
-static int next_step(const struct px13_steps *steps, int value, int direction)
+static inline int next_step(const struct px13_steps *steps, int value, int direction)
 {
 	unsigned int i;
 	int prev = 0;

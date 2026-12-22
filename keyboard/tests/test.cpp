@@ -8,6 +8,9 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QFile>
+#include <QDir>
+#include <QThread>
+#include <QElapsedTimer>
 #include <QPushButton>
 #include <QTemporaryDir>
 
@@ -49,6 +52,17 @@ int main(int argc, char **argv) {
     CHECK(tmp.isValid());
     QFile conf(tmp.filePath("brightness"));
     qputenv("PX13_KEYBOARD_CONFIG",conf.fileName().toUtf8());
+    const bool systemTest=argc==3 && QByteArray(argv[2])=="--mock";
+    const auto previous=QDir::currentPath();
+    if (systemTest) {
+        CHECK(QDir::setCurrent(tmp.path()));
+        CHECK(QDir().mkdir("state") && QDir().mkdir("led"));
+        for (auto entry:{"px13_steps:1,2,5,10,30","brightness:85","max_brightness:255"}) {
+            auto parts=QByteArray(entry).split(':');
+            QFile f("led/"+parts.first());
+            CHECK(f.open(QIODevice::WriteOnly) && f.write(parts.last())==parts.last().size());
+        }
+    }
     QWidget parent;
     KPluginMetaData meta(QString::fromLocal8Bit(argv[1]));
     CHECK(meta.value("X-KDE-System-Settings-Parent-Category")=="px13");
@@ -65,6 +79,38 @@ int main(int argc, char **argv) {
     page->show();
     page->resize(650,600);
     app.processEvents();
+    if (systemTest) {
+        auto *trial=page->findChild<QPushButton*>("trial");
+        CHECK(trial && trial->isEnabled());
+        auto wait=[&] {
+            QElapsedTimer timer;
+            timer.start();
+            while (!trial->isEnabled() && timer.elapsed()<5000) {
+                app.processEvents();
+                QThread::msleep(5);
+            }
+            CHECK(trial->isEnabled());
+        };
+        auto read=[](const QString &path) {
+            QFile f(path);
+            CHECK(f.open(QIODevice::ReadOnly));
+            return f.readAll();
+        };
+        box->setValue(12);
+        module->save();
+        wait();
+        CHECK(!module->needsSave());
+        CHECK(read("led/px13_steps")=="1,2,5,12,30");
+        CHECK(read("state/profile")=="1,2,5,12,30\n12\n");
+        module->defaults();
+        module->load();
+        CHECK(box->value()==12);
+        trial->click();
+        wait();
+        CHECK(read("led/brightness")=="85");
+        CHECK(QDir::setCurrent(previous));
+        return 0;
+    }
     if (argc==3) CHECK(page->grab().save(argv[2]));
     list->setCurrentRow(0);
     CHECK(box->value()==1 && module->needsSave());
