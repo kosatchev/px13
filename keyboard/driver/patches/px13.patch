@@ -1,0 +1,64 @@
+--- a/asus-wmi.c
++++ b/asus-wmi.c
+@@ -243,0 +244,2 @@
++#include "steps.h"
++
+@@ -257,0 +260,5 @@
++	struct px13_steps px_steps;
++	struct mutex px_io;
++	acpi_handle px_ec;
++	bool px_enabled, px_fault, px_changed;
++	int px_initial, px_last;
+@@ -1690,0 +1698,2 @@
++#include "px13.h"
++
+@@ -1724,0 +1734,5 @@
++	if (asus->px_enabled) {
++		px13_flush(asus, false);
++		return;
++	}
++
+@@ -1747,0 +1762,10 @@
++	if (asus->px_enabled) {
++		switch (event) {
++		case ASUS_EV_BRTUP: px13_key(asus, 1); break;
++		case ASUS_EV_BRTDOWN: px13_key(asus, -1); break;
++		case ASUS_EV_BRTTOGGLE: px13_key(asus, 0); break;
++		default: return -EINVAL;
++		}
++		return 0;
++	}
++
+@@ -1817,0 +1842,4 @@
++	if (asus->px_enabled) {
++		px13_flush(asus, true);
++		return;
++	}
+@@ -1870,0 +1899,2 @@
++	struct asus_wmi *asus = container_of(led_cdev, struct asus_wmi, kbd_led);
++
+@@ -1874,0 +1905,2 @@
++	if (asus->px_enabled)
++		return px13_set(asus, value);
+@@ -1894,0 +1927,5 @@
++	if (asus->px_enabled) {
++		guard(mutex)(&asus->px_io);
++		return px13_read(asus);
++	}
++
+@@ -2040,0 +2078,2 @@
++	if (asus->px_enabled && asus->px_changed && !asus->px_fault)
++		px13_apply(asus, asus->px_initial, true);
+@@ -2081,0 +2121,2 @@
++		else
++			px13_init(asus, led_val);
+@@ -4580,0 +4622,9 @@
++		return;
++	}
++
++	if (asus->px_enabled && (code == NOTIFY_KBD_BRTUP ||
++	    code == NOTIFY_KBD_BRTDWN || code == NOTIFY_KBD_BRTTOGGLE)) {
++		guard(spinlock_irqsave)(&asus_ref.lock);
++		if (asus_ref.asus == asus && asus->kbd_led_registered)
++			px13_key(asus, code == NOTIFY_KBD_BRTUP ? 1 :
++				 code == NOTIFY_KBD_BRTDWN ? -1 : 0);
