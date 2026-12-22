@@ -1,0 +1,5 @@
+/.driver/
+/.venv/
+/__pycache__/
+/build/
+/.local/

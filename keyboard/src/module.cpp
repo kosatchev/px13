@@ -1,0 +1,344 @@
+#include "trial.h"
+#include <KCModule>
+#include <KPluginFactory>
+#include <QListWidget>
+#include <QSpinBox>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalBlocker>
+#include <algorithm>
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QLabel>
+#include <QPainter>
+#include <QProcess>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <cmath>
+
+using namespace keyboard;
+
+class KeyboardPreview final : public QWidget {
+    int percent=defaultPercent;
+public:
+    explicit KeyboardPreview(QWidget *parent) : QWidget(parent) {
+        setMinimumSize(300,120);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+        setAccessibleName("Условная яркость подсветки клавиатуры");
+    }
+    QSize sizeHint() const override { return {470,184}; }
+    void setPercent(int n) { percent=n; update(); }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto scale=std::min(width()/600.,height()/240.);
+        p.translate((width()-600*scale)/2,(height()-240*scale)/2);
+        p.scale(scale,scale);
+        QLinearGradient bg(0,0,0,240);
+        bg.setColorAt(0,QColor("#262932"));
+        bg.setColorAt(1,QColor("#11131a"));
+        p.setPen(Qt::NoPen);
+        p.setBrush(bg);
+        p.drawRoundedRect(QRectF(0,0,600,240),16,16);
+        const int white=qRound(45+210*std::pow(percent/100.,0.35));
+        const QColor ink(white,white,white);
+        auto row=[&](int n,QString text,QList<double> widths) {
+            const auto keys=text.split(' ');
+            double sum=0;
+            for (int k=0;k<keys.size();++k) sum+=widths.value(k,1.);
+            double x=16;
+            for (int k=0;k<keys.size();++k) {
+                double w=(568+5)*widths.value(k,1.)/sum;
+                QRectF key(x,n ? 43+36*(n-1) : 14,w-5,n ? 31 : 24);
+                x+=w;
+                p.setPen(QPen(QColor(255,255,255,white/4),3));
+                p.setBrush(QColor("#181a20"));
+                p.drawRoundedRect(key,4,4);
+                p.setPen(QPen(QColor(255,255,255,white/2),1));
+                p.drawRoundedRect(key,4,4);
+                QFont f=font();
+                f.setPixelSize(n && keys[k].size()==1 ? 14 : 10);
+                f.setWeight(QFont::Medium);
+                p.setFont(f);
+                p.setPen(ink);
+                p.drawText(key,Qt::AlignCenter,keys[k]);
+            }
+        };
+        row(0,"Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Del ⏻",{});
+        row(1,"~ 1 2 3 4 5 6 7 8 9 0 − + ⌫",{1,1,1,1,1,1,1,1,1,1,1,1,1,2});
+        row(2,"Tab Q W E R T Y U I O P [ ] |",{1.5,1,1,1,1,1,1,1,1,1,1,1,1,1.5});
+        row(3,"Caps A S D F G H J K L : ' Enter",{1.8,1,1,1,1,1,1,1,1,1,1,1,2.2});
+        row(4,"Shift Z X C V B N M , . / Shift",{2.2,1,1,1,1,1,1,1,1,1,1,2.8});
+        row(5,"Ctrl Fn ◆ Alt ─── Alt Ctrl ← ↕ →",{1.3,1,1,1,5.4,1,1.3,1,1,1});
+    }
+};
+
+struct Presets {
+    QList<int> values{defaultsList.begin(),defaultsList.end()};
+    int selected=defaultPercent;
+    bool operator==(const Presets &) const = default;
+    QByteArray encode() const {
+        QJsonArray array;
+        for (int n:values) array.append(n);
+        return QJsonDocument(QJsonObject{{"levels",array},{"selected",selected}}).toJson();
+    }
+    static bool decode(const QByteArray &data, Presets &result) {
+        const auto obj=QJsonDocument::fromJson(data).object();
+        const int chosen=obj.value("selected").toInt();
+        QList<int> parsed;
+        for (auto v:obj.value("levels").toArray()) {
+            int n=v.toInt();
+            if (codeFor(n)<0 || parsed.contains(n)) return false;
+            parsed.append(n);
+        }
+        if (!parsed.contains(chosen)) return false;
+        std::sort(parsed.begin(),parsed.end());
+        result={parsed,chosen};
+        return true;
+    }
+};
+
+class PercentBox final : public QSpinBox {
+public:
+    using QSpinBox::QSpinBox;
+    QList<int> occupied;
+    void stepBy(int steps) override {
+        const int dir=steps>0 ? 1 : -1;
+        int n=value();
+        while (steps) {
+            do { n+=dir; } while (occupied.contains(n));
+            if (n<minimum() || n>maximum()) break;
+            steps-=dir;
+            if (!steps) setValue(n);
+        }
+    }
+};
+
+class KeyboardModule final : public KCModule {
+    Q_OBJECT
+    QListWidget *list;
+    PercentBox *percent;
+    QPushButton *add, *remove;
+    QWidget *editor;
+    KeyboardPreview *preview;
+    QLabel *caption, *status;
+    QPushButton *test;
+    QString file, helper;
+    Presets saved, draft;
+    QTimer ticker;
+    QElapsedTimer elapsed;
+
+    void refresh() {
+        QSignalBlocker block(percent);
+        const int n=draft.selected;
+        percent->occupied=draft.values;
+        percent->setValue(n);
+        preview->setPercent(n);
+        caption->setText(QString("Код контроллера %1 из 255").arg(codeFor(n)));
+        add->setEnabled(draft.values.size()<100);
+        remove->setEnabled(draft.values.size()>1);
+        setNeedsSave(draft!=saved);
+        setRepresentsDefaults(draft==Presets{});
+    }
+    void rebuild() {
+        QSignalBlocker block(list);
+        list->clear();
+        std::sort(draft.values.begin(),draft.values.end());
+        for (int n:draft.values) {
+            auto *item=new QListWidgetItem(QString("%1%").arg(n),list);
+            item->setSizeHint({80,28});
+            item->setToolTip(QString("Код %1 из 255").arg(codeFor(n)));
+        }
+        list->setCurrentRow(draft.values.indexOf(draft.selected));
+        refresh();
+    }
+    void insertLevel() {
+        if (draft.values.size()>=100) return;
+        int n=draft.selected;
+        do { n=n%100+1; } while (draft.values.contains(n));
+        draft.values.append(n);
+        draft.selected=n;
+        rebuild();
+        percent->setFocus();
+        percent->selectAll();
+    }
+    void removeLevel() {
+        if (draft.values.size()<=1) return;
+        int row=list->currentRow();
+        draft.values.removeAt(row);
+        draft.selected=draft.values.value(row,draft.values.last());
+        rebuild();
+    }
+    void editLevel(int n) {
+        if (n==draft.selected) return;
+        if (draft.values.contains(n)) {
+            refresh();
+            status->setText(QString("Уровень %1% уже есть в списке. Выберите другое значение.").arg(n));
+            return;
+        }
+        status->clear();
+        draft.values[list->currentRow()]=n;
+        draft.selected=n;
+        rebuild();
+    }
+    void finish(QString message) {
+        ticker.stop();
+        status->setText(message);
+        test->setEnabled(true);
+        editor->setEnabled(true);
+    }
+    void startTrial() {
+        const int n=draft.selected;
+        if (codeFor(n)<0 || !QFileInfo(helper).isExecutable()) {
+            finish("Не найдена программа для пробы. Проверьте локальную сборку.");
+            return;
+        }
+        test->setEnabled(false);
+        editor->setEnabled(false);
+        status->setText(QString("Проба %1%. Ожидание подтверждения KDE…").arg(n));
+        // Closing the settings page must not interrupt an active restoration.
+        auto *proc=new QProcess(QCoreApplication::instance());
+        connect(proc,&QProcess::readyReadStandardOutput,this,[this,proc,n] {
+            if (proc->readAllStandardOutput().contains("ACTIVE")) {
+                elapsed.start();
+                ticker.setProperty("percent",n);
+                ticker.start();
+                status->setText(QString("Проба %1% началась. Не переключайте подсветку.").arg(n));
+            }
+        });
+        connect(proc,&QProcess::errorOccurred,this,[this,proc](QProcess::ProcessError e) {
+            if (e==QProcess::FailedToStart) {
+                finish("Не удалось запустить запрос прав через pkexec.");
+                proc->deleteLater();
+            }
+        });
+        connect(proc,&QProcess::finished,proc,&QObject::deleteLater);
+        connect(proc,&QProcess::finished,this,[this,n](int rc,QProcess::ExitStatus exit) {
+            if (exit==QProcess::NormalExit) {
+                switch (rc) {
+                case Restored: finish(QString("Проба %1% завершена. Исходная яркость восстановлена.").arg(n)); return;
+                case Refused: finish("Проба отменена. Проверьте модель, BIOS и штатный уровень подсветки."); return;
+                case Interrupted: finish("Проба прервана. Возврат исходного уровня подтверждён."); return;
+                case 126: case 127: finish("Доступ не предоставлен. Проба не началась."); return;
+                }
+            }
+            finish("Возврат не подтверждён. Проверьте подсветку и выберите штатный уровень клавишей.");
+        });
+        proc->start("/usr/bin/pkexec",{helper,QString::number(n)});
+    }
+
+public:
+    KeyboardModule(QObject *parent,const KPluginMetaData &data) : KCModule(parent,data) {
+        const QDir build(QDir::cleanPath(QFileInfo(data.fileName()).absolutePath()+"/../../../.."));
+        helper=build.filePath("px13-keyboard-trial");
+        file=qEnvironmentVariable("PX13_KEYBOARD_CONFIG",build.filePath("../.local/brightness"));
+        auto *layout=new QVBoxLayout(widget());
+        layout->setSpacing(12);
+        layout->addStretch(1);
+        auto label=[&](QString text) {
+            auto *l=new QLabel(text);
+            l->setWordWrap(true);
+            l->setAlignment(Qt::AlignCenter);
+            layout->addWidget(l);
+            return l;
+        };
+        auto *heading=label("Ночная подсветка");
+        auto f=heading->font();
+        f.setBold(true);
+        f.setPointSizeF(f.pointSizeF()*1.35);
+        heading->setFont(f);
+        label("ASUS ProArt PX13  ·  HN7306EA");
+        preview=new KeyboardPreview(widget());
+        layout->addWidget(preview);
+        editor=new QWidget;
+        auto *row=new QHBoxLayout(editor);
+        row->setContentsMargins(0,0,0,0);
+        list=new QListWidget;
+        list->setAccessibleName("Уровни подсветки");
+        list->setMinimumSize(98,146);
+        list->setMaximumSize(175,186);
+        list->setAlternatingRowColors(true);
+        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto *tools=new QVBoxLayout;
+        auto *name=new QLabel("Яркость уровня");
+        percent=new PercentBox;
+        percent->setAccessibleName(name->text());
+        name->setBuddy(percent);
+        percent->setRange(1,100);
+        percent->setSuffix("%");
+        percent->setKeyboardTracking(false);
+        caption=new QLabel;
+        add=new QPushButton(QIcon::fromTheme("list-add"),"Добавить");
+        remove=new QPushButton(QIcon::fromTheme("list-remove"),"Удалить");
+        add->setObjectName("add");
+        remove->setObjectName("remove");
+        add->setToolTip("Добавить следующий свободный процент и перейти к редактированию");
+        add->setAutoDefault(false);
+        remove->setAutoDefault(false);
+        tools->addWidget(name);
+        tools->addWidget(percent);
+        tools->addWidget(caption);
+        tools->addSpacing(4);
+        tools->addWidget(add);
+        tools->addWidget(remove);
+        row->addStretch();
+        row->addWidget(list,1);
+        row->addSpacing(10);
+        row->addLayout(tools);
+        row->addStretch();
+        layout->addWidget(editor);
+        label("На схеме яркость показана условно. «Применить» сохраняет список и выбор в проекте.");
+        test=new QPushButton(QIcon::fromTheme("input-keyboard"),"Проба на 10 секунд");
+        test->setAutoDefault(false);
+        layout->addWidget(test,0,Qt::AlignHCenter);
+        status=label("Для пробы KDE запросит права администратора.");
+        status->setMinimumHeight(status->fontMetrics().lineSpacing()*3);
+        layout->addStretch(1);
+        ticker.setInterval(250);
+        connect(&ticker,&QTimer::timeout,this,[this] {
+            const int left=10-int(elapsed.elapsed()/1000);
+            status->setText(left>0 ? QString("Проба %1%  ·  Осталось %2 с. Не переключайте подсветку.")
+                .arg(ticker.property("percent").toInt()).arg(left) : "Проверка возврата яркости…");
+        });
+        connect(list,&QListWidget::currentRowChanged,this,[this](int index){
+            if (index<0 || index>=draft.values.size()) return;
+            draft.selected=draft.values[index];
+            status->clear();
+            refresh();
+        });
+        connect(add,&QPushButton::clicked,this,&KeyboardModule::insertLevel);
+        connect(remove,&QPushButton::clicked,this,&KeyboardModule::removeLevel);
+        connect(percent,&QSpinBox::valueChanged,this,&KeyboardModule::editLevel);
+        connect(test,&QPushButton::clicked,this,&KeyboardModule::startTrial);
+        load();
+    }
+    void defaults() override { draft=Presets{}; rebuild(); }
+    void load() override {
+        QFile input(file);
+        saved=Presets{};
+        if (input.exists() && (!input.open(QIODevice::ReadOnly) || input.size()>4096 ||
+            !Presets::decode(input.readAll(),saved)))
+            status->setText("Список не читается. Показаны исходные уровни.");
+        draft=saved;
+        rebuild();
+    }
+    void save() override {
+        const auto content=draft.encode();
+        QSaveFile out(file);
+        if (!out.open(QIODevice::WriteOnly) ||
+            out.write(content)!=content.size() || !out.commit()) {
+            status->setText("Не удалось сохранить выбор в каталоге проекта.");
+            setNeedsSave(true);
+            return;
+        }
+        saved=draft;
+        refresh();
+    }
+};
+K_PLUGIN_CLASS_WITH_JSON(KeyboardModule,"metadata.json")
+#include "module.moc"

@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Name": "DialPad",
+        "Description": "Настройка сенсорного кольца ASUS ProArt PX13",
+        "Icon": "input-touchpad",
+        "Version": "0.1.0"
+    },
+    "X-KDE-System-Settings-Parent-Category": "px13",
+    "X-KDE-Keywords": "PX13,DialPad,ProArt,кольцо,тачпад",
+    "X-KDE-Weight": 10
+}

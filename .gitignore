@@ -1,0 +1,8 @@
+/.agents/
+/.aws/
+/.codex/
+**/build/
+**/.sdk/
+**/.local/
+**/__pycache__/
+/dist/
