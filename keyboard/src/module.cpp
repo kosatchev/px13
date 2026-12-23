@@ -2,6 +2,7 @@
 #include <KCModule>
 #include <KPluginFactory>
 #include <QListWidget>
+#include <QCheckBox>
 #include <QSpinBox>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -81,11 +82,19 @@ public:
 struct Presets {
     QList<int> values{defaultsList.begin(),defaultsList.end()};
     int selected=defaultPercent;
+    bool factory=true;
+    int code(int n) const {
+        return factory ? (n==33 ? 85 : n==67 ? 170 : 255) : codeFor(n);
+    }
+    QString label(int n) const {
+        if (factory && n!=100) return n==33 ? "33,3%" : "66,7%";
+        return QString::number(n)+"%";
+    }
     bool operator==(const Presets &) const = default;
     QByteArray encode() const {
         QJsonArray array;
         for (int n:values) array.append(n);
-        return QJsonDocument(QJsonObject{{"levels",array},{"selected",selected}}).toJson();
+        return QJsonDocument(QJsonObject{{"levels",array},{"selected",selected},{"factory",factory}}).toJson();
     }
     static bool decode(const QByteArray &data, Presets &result) {
         const auto obj=QJsonDocument::fromJson(data).object();
@@ -98,7 +107,9 @@ struct Presets {
         }
         if (!parsed.contains(chosen)) return false;
         std::sort(parsed.begin(),parsed.end());
-        result={parsed,chosen};
+        const bool factory=obj.value("factory").toBool(false);
+        if (factory && parsed!=Presets{}.values) return false;
+        result={parsed,chosen,factory};
         return true;
     }
 };
@@ -128,6 +139,7 @@ class KeyboardModule final : public KCModule {
     KeyboardPreview *preview;
     QLabel *caption, *status;
     QPushButton *test;
+    QCheckBox *custom;
     QString file, helper;
     Presets saved, draft;
     QTimer ticker;
@@ -149,9 +161,15 @@ class KeyboardModule final : public KCModule {
         percent->occupied=draft.values;
         percent->setValue(n);
         preview->setPercent(n);
-        caption->setText(QString("Код контроллера %1 из 255").arg(codeFor(n)));
-        add->setEnabled(draft.values.size()<100);
-        remove->setEnabled(draft.values.size()>1);
+        QSignalBlocker toggle(custom);
+        custom->setChecked(!draft.factory);
+        percent->setVisible(!draft.factory);
+        caption->setText(QString("%1 · код %2 из 255").arg(draft.label(n)).arg(draft.code(n)));
+        add->setEnabled(!draft.factory && draft.values.size()<100);
+        remove->setEnabled(!draft.factory && draft.values.size()>1);
+#ifndef PX13_SYSTEM
+        test->setEnabled(!draft.factory);
+#endif
         setNeedsSave(draft!=saved);
         setRepresentsDefaults(draft==Presets{});
     }
@@ -160,9 +178,9 @@ class KeyboardModule final : public KCModule {
         list->clear();
         std::sort(draft.values.begin(),draft.values.end());
         for (int n:draft.values) {
-            auto *item=new QListWidgetItem(QString("%1%").arg(n),list);
+            auto *item=new QListWidgetItem(draft.label(n),list);
             item->setSizeHint({80,28});
-            item->setToolTip(QString("Код %1 из 255").arg(codeFor(n)));
+            item->setToolTip(QString("Код %1 из 255").arg(draft.code(n)));
         }
         list->setCurrentRow(draft.values.indexOf(draft.selected));
         refresh();
@@ -210,7 +228,7 @@ class KeyboardModule final : public KCModule {
         }
         test->setEnabled(false);
         editor->setEnabled(false);
-        status->setText(QString("Проба %1%. Ожидание подтверждения KDE…").arg(n));
+        status->setText(QString("Проба %1. Ожидание подтверждения KDE…").arg(draft.label(n)));
         // Closing the settings page must not interrupt an active restoration.
         auto *proc=new QProcess(QCoreApplication::instance());
         connect(proc,&QProcess::readyReadStandardOutput,this,[this,proc,n] {
@@ -218,7 +236,7 @@ class KeyboardModule final : public KCModule {
                 elapsed.start();
                 ticker.setProperty("percent",n);
                 ticker.start();
-                status->setText(QString("Проба %1% началась. Не переключайте подсветку.").arg(n));
+                status->setText(QString("Проба %1 началась. Не переключайте подсветку.").arg(draft.label(n)));
             }
         });
         connect(proc,&QProcess::errorOccurred,this,[this,proc](QProcess::ProcessError e) {
@@ -231,7 +249,7 @@ class KeyboardModule final : public KCModule {
         connect(proc,&QProcess::finished,this,[this,n](int rc,QProcess::ExitStatus exit) {
             if (exit==QProcess::NormalExit) {
                 switch (rc) {
-                case Restored: finish(QString("Проба %1% завершена. Исходная яркость восстановлена.").arg(n)); return;
+                case Restored: finish(QString("Проба %1 завершена. Исходная яркость восстановлена.").arg(draft.label(n))); return;
                 case Refused: finish("Проба отменена. Проверьте режим драйвера и доступность подсветки."); return;
                 case 5: finish("Устройство занято или профиль недоступен."); return;
                 case Interrupted: finish("Проба прервана. Возврат исходного уровня подтверждён."); return;
@@ -241,7 +259,7 @@ class KeyboardModule final : public KCModule {
             finish("Возврат не подтверждён. Проверьте подсветку и выберите штатный уровень клавишей.");
         });
 #ifdef PX13_SYSTEM
-        request(proc,{"trial",QString::number(n)});
+        request(proc,{draft.factory ? "trial-factory" : "trial",QString::number(n)});
 #else
         proc->start("/usr/bin/pkexec",{helper,QString::number(n)});
 #endif
@@ -270,7 +288,7 @@ public:
             layout->addWidget(l);
             return l;
         };
-        auto *heading=label("Ночная подсветка");
+        auto *heading=label("Подсветка клавиатуры");
         auto f=heading->font();
         f.setBold(true);
         f.setPointSizeF(f.pointSizeF()*1.35);
@@ -279,7 +297,12 @@ public:
         preview=new KeyboardPreview(widget());
         layout->addWidget(preview);
         editor=new QWidget;
-        auto *row=new QHBoxLayout(editor);
+        auto *box=new QVBoxLayout(editor);
+        custom=new QCheckBox("Пользовательские уровни Fn");
+        custom->setObjectName("custom");
+        box->addWidget(custom,0,Qt::AlignHCenter);
+        auto *row=new QHBoxLayout;
+        box->addLayout(row);
         row->setContentsMargins(0,0,0,0);
         list=new QListWidget;
         list->setAccessibleName("Уровни подсветки");
@@ -330,8 +353,8 @@ public:
         ticker.setInterval(250);
         connect(&ticker,&QTimer::timeout,this,[this] {
             const int left=10-int(elapsed.elapsed()/1000);
-            status->setText(left>0 ? QString("Проба %1%  ·  Осталось %2 с. Не переключайте подсветку.")
-                .arg(ticker.property("percent").toInt()).arg(left) : "Проверка возврата яркости…");
+            status->setText(left>0 ? QString("Проба %1  ·  Осталось %2 с. Не переключайте подсветку.")
+                .arg(draft.label(ticker.property("percent").toInt())).arg(left) : "Проверка возврата яркости…");
         });
         connect(list,&QListWidget::currentRowChanged,this,[this](int index){
             if (index<0 || index>=draft.values.size()) return;
@@ -342,6 +365,13 @@ public:
         connect(add,&QPushButton::clicked,this,&KeyboardModule::insertLevel);
         connect(remove,&QPushButton::clicked,this,&KeyboardModule::removeLevel);
         connect(percent,&QSpinBox::valueChanged,this,&KeyboardModule::editLevel);
+        connect(custom,&QCheckBox::toggled,this,[this](bool on) {
+            if (on) draft.factory=false;
+            else draft=Presets{};
+            rebuild();
+            status->setText(on ? "Задайте целые проценты. «Сбросить» вернёт сохранённый список." :
+                "Заводские шаги Fn — 0, 85, 170 и 255. Для возврата нажмите «Применить».");
+        });
         connect(test,&QPushButton::clicked,this,&KeyboardModule::startTrial);
         load();
     }
@@ -360,7 +390,10 @@ public:
         QFile profile(file);
         const auto lines=profile.open(QIODevice::ReadOnly) ? profile.read(330).split('\n') : QList<QByteArray>{};
         const auto csv=active ? input.read(320).trimmed() : lines.value(0);
-        if (!csv.isEmpty()) {
+        if (csv=="factory") {
+            int chosen=lines.value(1).toInt();
+            if (saved.values.contains(chosen)) saved.selected=chosen;
+        } else if (!csv.isEmpty()) {
             QList<int> levels;
             for (auto v:csv.split(',')) {
                 const int n=v.toInt();
@@ -373,7 +406,7 @@ public:
             int chosen=lines.value(1).toInt();
             if (!levels.isEmpty()) {
                 if (!levels.contains(chosen)) chosen=levels.contains(defaultPercent) ? defaultPercent : levels.first();
-                saved={levels,chosen};
+                saved={levels,chosen,false};
             }
         }
         status->setText(active ? "Драйвер PX13 активен. Для изменений KDE запросит права администратора."
@@ -421,7 +454,7 @@ public:
             }
             refresh();
         });
-        request(proc,{"save",steps.join(','),QString::number(pending.selected)});
+        request(proc,{"save",pending.factory ? QStringLiteral("factory") : steps.join(','),QString::number(pending.selected)});
 #else
         const auto content=draft.encode();
         QSaveFile out(file);

@@ -3,8 +3,8 @@
 #include <stdexcept>
 
 namespace keyboard {
-inline constexpr std::array<int,5> defaultsList{1,2,5,10,30};
-inline constexpr int defaultPercent = 10;
+inline constexpr std::array<int,3> defaultsList{33,67,100};
+inline constexpr int defaultPercent = 33;
 inline constexpr int durationMs = 10000;
 constexpr int codeFor(int percent) {
     return percent>=1 && percent<=100 ? (255*percent+50)/100 : -1;

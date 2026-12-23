@@ -3,7 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 k=7.0.0-56-generic
 ko=build/module/asus-wmi.ko
-stock=$(modinfo -k "$k" -n asus_wmi)
+stock="/lib/modules/$k/kernel/drivers/platform/x86/asus-wmi.ko.zst"
+echo "6c24be806c5aa51df6ed8a20d862ec79ee53ef0dd4341c94a2224a532312f1c5  $stock" | sha256sum -c -
 for field in vermagic name depends; do
     test "$(modinfo -F "$field" "$ko")" = "$(modinfo -F "$field" "$stock")"
 done
@@ -18,3 +19,6 @@ awk 'NR==FNR { crc[$2]=$1; next }
      END { if (!n || bad) exit 1; print "Verified imports", n }' \
     "/usr/src/linux-headers-$k/Module.symvers" build/imports
 echo "Verified exports $(wc -l < build/test.exports)"
+for flag in px13_charge px13_pwm; do
+    modinfo -p "$ko" | grep -q "^$flag:"
+done

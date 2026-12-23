@@ -15,7 +15,14 @@ if [ -d /sys/firmware/efi ]; then
     sb=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
     [ "$(od -An -j4 -N1 -tu1 "$sb" | tr -d ' ')" = 0 ] || fail "Secure Boot enabled or unknown"
 fi
-case "$(modinfo -n asus_wmi)" in
-    */kernel/drivers/platform/x86/asus-wmi.ko*|*/updates/px13/asus-wmi.ko) ;;
-    *) fail "conflicting asus-wmi module" ;;
-esac
+base=/lib/modules/7.0.0-56-generic
+stock=$base/kernel/drivers/platform/x86/asus-wmi.ko.zst
+override=$base/updates/px13/asus-wmi.ko
+echo "6c24be806c5aa51df6ed8a20d862ec79ee53ef0dd4341c94a2224a532312f1c5  $stock" | sha256sum -c - || fail "stock module mismatch"
+selected=$(modinfo -n asus_wmi) || fail "unknown module"
+if [ -e "$override" ] || [ -L "$override" ]; then
+    [ "$1" = upgrade ] && [ -f "$override" ] && [ ! -L "$override" ] &&
+        [ "$selected" -ef "$override" ] || fail "unexpected existing override"
+else
+    [ "$selected" -ef "$stock" ] || fail "conflicting asus-wmi module"
+fi

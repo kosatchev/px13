@@ -1,11 +1,10 @@
 Package: px13-keyboard
-Version: 0.1.1
+Version: 0.2.0
 Architecture: amd64
-Section: kernel
+Section: kde
 Priority: optional
 Maintainer: PX13 local build <px13@localhost>
-Pre-Depends: kmod
-Depends: linux-image-7.0.0-56-generic (= 7.0.0-56.56~24.04.1), linux-modules-7.0.0-56-generic, initramfs-tools, udev, pkexec, systemsettings, qt6-base (>= 6.12), kf6-kcmutils (>= 6.33), kf6-kcoreaddons (>= 6.33), libc6 (>= 2.38), libstdc++6, libgcc-s1
-Description: ProArt PX13 keyboard brightness and Plasma settings
- Experimental asus-wmi override for HN7306EA.310 and 7.0.0-56-generic.
- Reboot required after installation or removal.
+Depends: px13-driver (= 0.1.0), udev, pkexec, systemsettings, qt6-base (>= 6.12), kf6-kcmutils (>= 6.33), kf6-kcoreaddons (>= 6.33), libc6 (>= 2.38), libstdc++6, libgcc-s1
+Description: Optional keyboard brightness settings for ASUS ProArt PX13
+ Select factory levels or edit custom steps for Fn in KDE Plasma 6.
+ Requires the matching PX13 driver. Does not install a second kernel module.

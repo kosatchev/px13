@@ -1,0 +1,14 @@
+Package: px13-driver
+Version: 0.1.0
+Architecture: amd64
+Section: kernel
+Priority: optional
+Maintainer: PX13 local build <px13@localhost>
+Pre-Depends: kmod
+Depends: linux-image-7.0.0-56-generic (= 7.0.0-56.56~24.04.1), linux-modules-7.0.0-56-generic, initramfs-tools
+Conflicts: px13-keyboard (<< 0.2.0)
+Suggests: px13-keyboard (>= 0.2.0)
+Description: ASUS ProArt PX13 BAT0 and keyboard extension for asus-wmi
+ Experimental HN7306EA.310 override for 7.0.0-56-generic.
+ Restores the charge threshold and provides fine keyboard PWM with OEM steps.
+ Reboot required after installation or removal.

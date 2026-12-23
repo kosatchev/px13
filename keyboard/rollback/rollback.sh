@@ -3,7 +3,7 @@ set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 unset DPKG_ROOT DPKG_ADMINDIR MODPROBE_OPTIONS
 k=7.0.0-56-generic
-pkg=px13-keyboard
+pkg=px13-driver
 base=/lib/modules/$k
 stock=$base/kernel/drivers/platform/x86/asus-wmi.ko.zst
 override=$base/updates/px13/asus-wmi.ko
@@ -19,6 +19,7 @@ read_state() {
     if info=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$pkg" 2>&1); then
         state=${info%% *}
         version=${info#* }
+        if [[ $state == config-files ]]; then state=not-installed; fi
     else
         rc=$?
         [[ $rc == 1 && $info == *"no packages found matching $pkg" ]] || fail "$info"
@@ -47,14 +48,27 @@ verify() {
 read_state
 echo "$pkg  $state  $version"
 check_stock
-if [[ $state != not-installed && $version != 0.1.1 ]]; then
-    fail "Этот комплект предназначен только для версии 0.1.1."
+if [[ $state != not-installed && $version != 0.1.0 ]]; then
+    fail "Этот комплект предназначен только для версии 0.1.0."
+fi
+packages=("$pkg")
+if [[ $state != not-installed ]]; then
+    if ui=$(dpkg-query -W -f='${db:Status-Status} ${Version}' px13-keyboard 2>&1); then
+        case "$ui" in
+            "config-files "*|"not-installed "*) ;;
+            "installed 0.2.0") packages=(px13-keyboard "$pkg") ;;
+            *) fail "Неизвестная версия или состояние px13-keyboard: $ui" ;;
+        esac
+    else
+        [[ $? == 1 && $ui == *"no packages found matching px13-keyboard" ]] || fail "$ui"
+    fi
+    echo "Пакеты для удаления: ${packages[*]}"
 fi
 if [[ $mode == --check ]]; then
     if [[ $state == not-installed ]]; then
         verify
     else
-        echo "Откат удалит пакет 0.1.1 и его общий профиль. Штатный файл совпадает с резервной копией."
+        echo "Откат удалит общий драйвер и установленный конфигуратор, сохранив профиль. Штатный файл совпадает с резервной копией."
     fi
     exit 0
 fi
@@ -71,7 +85,7 @@ if [[ $mode == --repair-initramfs ]]; then
     verify
     update-initramfs -u -k "$k" || fail "Ошибка обновления initramfs. Не перезагружайтесь до устранения ошибки."
 else
-    dpkg --purge "$pkg" || fail "Ошибка удаления. Проверьте вывод dpkg и initramfs до перезагрузки."
+    dpkg --remove "${packages[@]}" || fail "Ошибка удаления. Проверьте вывод dpkg и initramfs до перезагрузки."
     read_state
     [[ $state == not-installed ]] || fail "Удаление не завершилось."
     verify

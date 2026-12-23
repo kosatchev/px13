@@ -3,10 +3,10 @@ set -euo pipefail
 config="${1:-$(dirname "$0")/../.local/brightness}"
 jq -ers '
     if length != 1 then error("Expected one profile") else .[0] end
-    | .selected as $selected | .levels
+    | .factory as $factory | .selected as $selected | .levels
     | if type == "array" and length > 0 and length <= 100
          and all(.[]; type == "number" and . == floor and . >= 1 and . <= 100)
          and length == (unique | length) and ($selected | type == "number") and index($selected) != null
-      then sort | join(",")
+      then if $factory then if sort == [33,67,100] then "factory" else error("Invalid factory profile") end else sort | join(",") end
       else error("Invalid keyboard profile") end
 ' "$config"

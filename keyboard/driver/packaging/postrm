@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|disappear)
+        k=7.0.0-56-generic
+        if [ -f "/lib/modules/$k/kernel/drivers/platform/x86/asus-wmi.ko.zst" ]; then
+            depmod -a "$k"
+            stock="/lib/modules/$k/kernel/drivers/platform/x86/asus-wmi.ko.zst"
+            [ "$(modinfo -k "$k" -n asus_wmi)" -ef "$stock" ] || { echo "PX13: stock module not selected" >&2; exit 1; }
+            update-initramfs -u -k "$k"
+        fi
+        echo "PX13: reboot to return to the stock module."
+        ;;
+esac

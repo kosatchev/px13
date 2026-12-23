@@ -3,6 +3,7 @@
 #include <KPluginFactory>
 #include <QApplication>
 #include <QListWidget>
+#include <QCheckBox>
 #include <QSpinBox>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -57,7 +58,7 @@ int main(int argc, char **argv) {
     if (systemTest) {
         CHECK(QDir::setCurrent(tmp.path()));
         CHECK(QDir().mkdir("state") && QDir().mkdir("led"));
-        for (auto entry:{"px13_steps:1,2,5,10,30","brightness:85","max_brightness:255"}) {
+        for (auto entry:{"px13_steps:factory","brightness:85","max_brightness:255"}) {
             auto parts=QByteArray(entry).split(':');
             QFile f("led/"+parts.first());
             CHECK(f.open(QIODevice::WriteOnly) && f.write(parts.last())==parts.last().size());
@@ -74,7 +75,9 @@ int main(int argc, char **argv) {
     auto *add=page->findChild<QPushButton*>("add");
     auto *remove=page->findChild<QPushButton*>("remove");
     CHECK(list && add && remove && box);
-    CHECK(list->count()==5 && box->value()==10);
+    auto *custom=page->findChild<QCheckBox *>("custom");
+    CHECK(custom && !custom->isChecked() && !add->isEnabled());
+    CHECK(list->count()==3 && box->value()==33 && list->item(0)->text()=="33,3%");
     CHECK(!module->needsSave() && !conf.exists());
     page->show();
     page->resize(650,600);
@@ -96,41 +99,51 @@ int main(int argc, char **argv) {
             CHECK(f.open(QIODevice::ReadOnly));
             return f.readAll();
         };
+        custom->click();
         box->setValue(12);
         module->save();
         wait();
         CHECK(!module->needsSave());
-        CHECK(read("led/px13_steps")=="1,2,5,12,30");
-        CHECK(read("state/profile")=="1,2,5,12,30\n12\n");
+        CHECK(read("led/px13_steps")=="12,67,100");
+        CHECK(read("state/profile")=="12,67,100\n12\n");
         module->defaults();
         module->load();
         CHECK(box->value()==12);
         trial->click();
         wait();
         CHECK(read("led/brightness")=="85");
+        module->defaults();
+        CHECK(!custom->isChecked() && !add->isEnabled());
+        module->save();
+        wait();
+        CHECK(read("led/px13_steps")=="factory" && read("state/profile")=="factory\n33\n");
+        module->load();
+        CHECK(!custom->isChecked() && !module->needsSave());
         CHECK(QDir::setCurrent(previous));
         return 0;
     }
     if (argc==3) CHECK(page->grab().save(argv[2]));
+    custom->click();
+    box->setValue(1);
     list->setCurrentRow(0);
     CHECK(box->value()==1 && module->needsSave());
     add->click();
-    CHECK(list->count()==6 && box->value()==3);
-    box->setValue(30);
-    CHECK(box->value()==3 && list->count()==6);
+    CHECK(list->count()==4 && box->value()==2);
+    box->setValue(67);
+    CHECK(box->value()==2 && list->count()==4);
     box->setValue(78);
-    CHECK(list->currentRow()==5 && !conf.exists());
+    CHECK(list->currentRow()==2 && !conf.exists());
     module->save();
     CHECK(!module->needsSave() && conf.open(QIODevice::ReadOnly));
     auto data=QJsonDocument::fromJson(conf.readAll()).object();
-    CHECK(data.value("selected")==78 && data.value("levels").toArray().size()==6);
+    CHECK(data.value("selected")==78 && data.value("levels").toArray().size()==4);
     conf.close();
     remove->click();
-    CHECK(list->count()==5 && box->value()==30 && module->needsSave());
+    CHECK(list->count()==3 && box->value()==100 && module->needsSave());
     module->defaults();
-    CHECK(box->value()==10 && list->count()==5 && module->representsDefaults());
+    CHECK(box->value()==33 && list->count()==3 && module->representsDefaults());
     module->load();
-    CHECK(box->value()==78 && list->count()==6 && !module->needsSave());
+    CHECK(box->value()==78 && list->count()==4 && !module->needsSave());
     while (list->count()>1) remove->click();
     CHECK(!remove->isEnabled());
     for (int n=1;n<100;n++) add->click();
@@ -142,5 +155,5 @@ int main(int argc, char **argv) {
     conf.write(R"({"selected":2,"levels":[2,2,500]})");
     conf.close();
     module->load();
-    CHECK(box->value()==10 && list->count()==5);
+    CHECK(box->value()==33 && list->count()==3);
 }

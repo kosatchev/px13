@@ -5,7 +5,7 @@ umask 022
 mkdir -p ../build/tmp ../../dist
 export TMPDIR="$PWD/../build/tmp"
 stage=$(mktemp -d "$TMPDIR/kit.XXXXXX")
-name=px13-rollback-0.1.1
+name=px13-driver-rollback-0.1.0
 mkdir "$stage/$name"
 cp README.md rollback.sh "$stage/$name/"
 cp /lib/modules/7.0.0-56-generic/kernel/drivers/platform/x86/asus-wmi.ko.zst "$stage/$name/"
