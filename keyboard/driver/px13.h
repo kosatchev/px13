@@ -80,6 +80,8 @@ static ssize_t px13_steps_show(struct device *dev, struct device_attribute *attr
 
 	scoped_guard(spinlock_irqsave, &asus_ref.lock)
 		steps = px13_owner(dev)->px_steps;
+	if (!steps.count)
+		return sysfs_emit(buf, "factory\n");
 	for (i = 0; i < steps.count; i++)
 		len += sysfs_emit_at(buf, len, "%s%u", i ? "," : "", steps.percent[i]);
 	return len + sysfs_emit_at(buf, len, "\n");
@@ -116,7 +118,7 @@ static void px13_init(struct asus_wmi *asus, int index)
 	if (code != index * 85)
 		goto skip;
 	mutex_init(&asus->px_io);
-	asus->px_steps = (struct px13_steps){ { 1, 2, 5, 10, 30 }, 5 };
+	asus->px_steps = (struct px13_steps){};
 	asus->px_initial = code;
 	asus->px_last = code;
 	asus->kbd_led_wk = code;

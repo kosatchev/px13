@@ -12,6 +12,11 @@ static int parse_steps(const char *s, size_t n, struct px13_steps *out)
 
 	if (n && s[n - 1] == '\n')
 		n--;
+	/* Empty storage means exact OEM codes. Only an explicit token selects it. */
+	if (n == 7 && !memcmp(s, "factory", 7)) {
+		*out = tmp;
+		return 0;
+	}
 	if (!n || n > 300)
 		return -EINVAL;
 	while (pos < n) {
@@ -41,8 +46,9 @@ static inline int next_step(const struct px13_steps *steps, int value, int direc
 	unsigned int i;
 	int prev = 0;
 
-	for (i = 0; i < steps->count; i++) {
-		int code = (steps->percent[i] * 255 + 50) / 100;
+	for (i = 0; i < (steps->count ? steps->count : 3); i++) {
+		int code = steps->count ? (steps->percent[i] * 255 + 50) / 100 :
+					  (int)(i + 1) * 85;
 
 		if (direction < 0 && code >= value)
 			return prev;

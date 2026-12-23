@@ -43,6 +43,14 @@ int main(void)
 	assert(px13_saved_limit(256, 256) < 0);
 	assert(px13_saved_limit(0xd0, 0xd0) == 80);
 	assert(px13_saved_limit(0xd5, 0xd5) == 85);
+	assert(!parse_steps("factory\n", 8, &steps) && !steps.count);
+	assert(parse_steps("factory,1", 9, &steps) == -EINVAL);
+	for (int v = 0; v <= 255; v++) {
+		int up = v == 255 ? 255 : (v / 85 + 1) * 85;
+		assert(next_step(&steps, v, 1) == up);
+		assert(next_step(&steps, v, 0) == (v == 255 ? 0 : up));
+		assert(next_step(&steps, v, -1) == (v ? (v-1) / 85 * 85 : 0));
+	}
 	assert(!parse_steps("1,2,5,10,30\n", 12, &steps));
 	for (size_t i = 0; i < sizeof(bad)/sizeof(*bad); i++)
 		assert(parse_steps(bad[i], strlen(bad[i]), &steps) == -EINVAL);
