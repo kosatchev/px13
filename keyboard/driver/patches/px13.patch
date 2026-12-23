@@ -9,6 +9,9 @@
 +	acpi_handle px_ec;
 +	bool px_enabled, px_fault, px_changed;
 +	int px_initial, px_last;
+@@ -1537,0 +1545,2 @@
++#include "firmware.h"
++
 @@ -1690,0 +1698,2 @@
 +#include "px13.h"
 +

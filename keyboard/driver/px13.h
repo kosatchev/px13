@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <crypto/sha2.h>
-#include <linux/hex.h>
 #include <linux/capability.h>
 
 #ifdef PX13_PACKAGE
@@ -11,28 +9,6 @@ static bool px13_pwm;
 module_param(px13_pwm, bool, 0444);
 MODULE_PARM_DESC(px13_pwm, "Enable experimental HN7306EA.310 keyboard PWM");
 
-static bool px13_firmware(void)
-{
-	static const char digest[] =
-		"5db5f363a778f62f3aaa9825c13f28f08f3157a71aab04b21dbbe4bf28e4afb8";
-	u8 expected[SHA256_DIGEST_SIZE], actual[SHA256_DIGEST_SIZE];
-	struct acpi_table_header *table;
-	bool match = false;
-
-	if (!dmi_match(DMI_SYS_VENDOR, "ASUS") ||
-	    !dmi_match(DMI_PRODUCT_NAME, "ProArt PX13 HN7306EA") ||
-	    !dmi_match(DMI_BOARD_NAME, "HN7306EA") ||
-	    !dmi_match(DMI_BIOS_VERSION, "HN7306EA.310") ||
-	    hex2bin(expected, digest, sizeof(expected)) ||
-	    ACPI_FAILURE(acpi_get_table(ACPI_SIG_DSDT, 1, &table)))
-		return false;
-	if (table->length == 78391) {
-		sha256((u8 *)table, table->length, actual);
-		match = !memcmp(actual, expected, sizeof(actual));
-	}
-	acpi_put_table(table);
-	return match;
-}
 
 /* Only register 0x1f. No caller-supplied AML names, addresses or masks. */
 static int px13_ec(struct asus_wmi *asus, bool write, int code)
@@ -132,8 +108,8 @@ static void px13_init(struct asus_wmi *asus, int index)
 
 	if (!px13_pwm)
 		return;
-	if (index < 0 || index > 3 || !px13_firmware() ||
-	    ACPI_FAILURE(acpi_get_handle(NULL, "\\_SB.PCI0.SBRG.EC0", &asus->px_ec)) ||
+	if (index < 0 || index > 3 || !px13_controller(&asus->px_ec) ||
+	    !acpi_has_method(asus->px_ec, "ST8E") ||
 	    !acpi_has_method(asus->px_ec, "ST9E"))
 		goto skip;
 	code = px13_read(asus);
