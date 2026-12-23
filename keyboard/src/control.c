@@ -59,12 +59,19 @@ static int number(const char *s)
 	return n <= 255 ? n : -1;
 }
 
+static int factory_code(int level)
+{
+	return level == 33 ? 85 : level == 67 ? 170 : level == 100 ? 255 : -1;
+}
+
 static bool valid(const char *csv, const char *selected)
 {
 	struct px13_steps steps;
 	int n = number(selected);
 	if (parse_steps(csv, strlen(csv), &steps) || strchr(csv, '\n'))
 		return false;
+	if (!steps.count)
+		return factory_code(n) > 0;
 	for (unsigned i = 0; i < steps.count; ++i)
 		if (steps.percent[i] == n)
 			return true;
@@ -97,14 +104,17 @@ static int save(const char *csv, const char *selected, const char *old)
 	return 5;
 }
 
-static int trial(const char *percent)
+static int trial(const char *percent, bool factory)
 {
 	char original[8], code[8], current[8];
 	int n = number(percent);
 	if (n < 1 || n > 100 || !read_value(LEVEL, original, sizeof(original)) ||
 	    number(original) < 0)
 		return 2;
-	snprintf(code, sizeof(code), "%d", (n * 255 + 50) / 100);
+	int value = factory ? factory_code(n) : (n * 255 + 50) / 100;
+	if (value < 0)
+		return 2;
+	snprintf(code, sizeof(code), "%d", value);
 	// Closing System Settings must not cancel the timed restore.
 	signal(SIGHUP, SIG_IGN);
 	signal(SIGPIPE, SIG_IGN);
@@ -132,16 +142,18 @@ int main(int argc, char **argv)
 #endif
 	char max[8], old[320], profile[330];
 	struct px13_steps checked;
-	if (!read_value(LED "max_brightness", max, sizeof(max)) || strcmp(max, "255") ||
-	    !read_value(STEPS, old, sizeof(old)) || parse_steps(old, strlen(old), &checked))
-		return 2;
 	int lock = open(STATE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
 	if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB))
 		return 5;
+	if (!read_value(LED "max_brightness", max, sizeof(max)) || strcmp(max, "255") ||
+	    !read_value(STEPS, old, sizeof(old)) || parse_steps(old, strlen(old), &checked))
+		return 2;
 	if (argc == 4 && !strcmp(argv[1], "save"))
 		return save(argv[2], argv[3], old);
 	if (argc == 3 && !strcmp(argv[1], "trial"))
-		return trial(argv[2]);
+		return trial(argv[2], false);
+	if (argc == 3 && !strcmp(argv[1], "trial-factory"))
+		return trial(argv[2], true);
 	if (argc == 2 && !strcmp(argv[1], "restore")) {
 		if (!read_value(PROFILE, profile, sizeof(profile)))
 			return access(PROFILE, F_OK) && errno == ENOENT ? 0 : 5;

@@ -9,6 +9,19 @@ echo 85 > led/brightness
 echo 1,2,5,10,30 > led/px13_steps
 reject() { if "$ctl" "$@"; then echo "Unexpected success: $*"; exit 1; fi; }
 "$ctl" restore
+reject save factory 10
+reject trial-factory 10
+"$ctl" save factory 33
+test "$(cat led/px13_steps)" = factory
+echo 1,2 > led/px13_steps
+"$ctl" restore
+test "$(cat led/px13_steps)" = factory
+"$ctl" trial-factory 67 > factory.log &
+pid=$!
+for i in {1..100}; do if grep -q ACTIVE factory.log; then break; fi; sleep .005; done
+test "$(cat led/brightness)" = 170
+wait "$pid"
+test "$(cat led/brightness)" = 85
 "$ctl" save 2,10,50 10
 test "$(cat led/px13_steps)" = 2,10,50
 test "$(cat led/brightness)" = 85
