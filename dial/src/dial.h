@@ -1,9 +1,22 @@
 #pragma once
 #include <QString>
 
+enum class Action {
+    None, Louder, Quieter, Mute, Play, Next, Previous, Brighter, Dimmer, Count
+};
+QString actionName(Action action);
+
+enum class ExitArea { Outside, Corner, Anywhere, Count };
+QString exitAreaName(ExitArea area);
+
 struct Settings {
     int step = 45, tapMs = 20, holdMs = 1000, idleSec = 30;
     int x = 524, y = 492, diameter = 905, center = 358;
+    int longMs = 600, exitHoldMs = 1000;
+    Action clockwise = Action::Louder, counter = Action::Quieter;
+    Action tap = Action::Mute, longTap = Action::None;
+    bool light = true, enabled = false, autoStart = false, swipeToActivate = false;
+    ExitArea exitArea = ExitArea::Outside;
     bool operator==(const Settings &) const = default;
     bool valid() const;
     static Settings load();
@@ -13,15 +26,42 @@ struct Settings {
 QString deviceName();
 QString devicePath();
 
+enum class Gesture { None, Enabled, Disabled, Timeout, Clockwise, Counter, Tap, LongTap };
+struct Event {
+    Gesture gesture = Gesture::None;
+    Action action = Action::None;
+    int count = 1;
+    QString text() const;
+};
+
 class Dial {
 public:
     explicit Dial(Settings config) : s(config) {}
-    QString sample(int x, int y, bool down, qint64 ms);
+    Event sample(int x, int y, bool down, qint64 ms);
     bool active() const { return on; }
+    bool awaitingSwipe() const { return phase==Corner && !on && s.swipeToActivate && !swiped; }
+    int cornerDelay() const { return on ? s.exitHoldMs : s.holdMs; }
+    qint64 nextTick(qint64 ms,qint64 deadline) const {
+        if (phase==Corner && s.light && !awaitingSwipe() && start+cornerDelay()>ms)
+            return qMin(deadline,start+cornerDelay());
+        if (phase==Up && on && s.idleSec)
+            return qMin(deadline,last+s.idleSec*1000);
+        return deadline;
+    }
+    bool indicator(qint64 ms) const {
+        if (!s.light || (phase==Outside && s.exitArea==ExitArea::Outside)) return false;
+        // Show the pending state while the finger is still in the corner.
+        if (phase==Corner && !awaitingSwipe() && ms-start>=cornerDelay()) return !on;
+        return on;
+    }
+    double holdProgress(qint64 ms) const;
+    void cancelTouch() { phase = Ignore; }
 private:
     Settings s;
-    enum Phase { Up, Ignore, Corner, Center, Ring } phase = Up;
+    enum Phase { Up, Ignore, Outside, Corner, Center, Ring } phase = Up;
     bool on = false;
+    bool tapCandidate = false, swiped = false;
+    int startX = 0, startY = 0;
     qint64 start = 0, last = 0;
     double angle = 0, remainder = 0;
 };

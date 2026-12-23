@@ -1,3 +1,6 @@
+#include "output.h"
+#include <QFile>
+#include <vector>
 #include "dial.h"
 #include <QCoreApplication>
 #include <QTemporaryDir>
@@ -15,20 +18,128 @@ int main(int argc, char **argv)
     auto bad = s;
     bad.center = 950;
     CHECK(!bad.save() && Settings::load() == s);
+    s.clockwise=Action::Next;
+    s.counter=Action::Previous;
+    s.longTap=Action::Play;
+    s.light=false;
+    CHECK(s.save() && Settings::load()==s);
+    bad=s;
+    bad.longMs=bad.tapMs;
+    CHECK(!bad.valid());
+    bad=s;
+    bad.clockwise=Action::Count;
+    CHECK(!bad.save());
+    QFile legacy(tmp.filePath("dialrc"));
+    CHECK(legacy.open(QFile::WriteOnly|QFile::Truncate));
+    legacy.write("[DialPad]\nStepDegrees=15\nTap=invalid\nActivationMs=650\n");
+    legacy.close();
+    auto old=Settings::load();
+    CHECK(old.step==15 && old.light && old.tap==Action::None && old.clockwise==Action::Louder);
+    CHECK(old.exitArea==ExitArea::Outside);
+    CHECK(!old.swipeToActivate && old.holdMs==650 && old.exitHoldMs==650);
+    {
+        Settings cfg;
+        cfg.swipeToActivate=true;
+        cfg.holdMs=300;
+        CHECK(cfg.save() && Settings::load()==cfg);
+        auto swipe=[cfg](int time,int x,int y) {
+            Dial d(cfg);
+            d.sample(3800,100,true,0);
+            d.sample(x,y,true,time);
+            CHECK(!d.active());
+            return d.sample(x,y,false,900).gesture;
+        };
+        CHECK(swipe(299,3500,400)==Gesture::None);
+        CHECK(swipe(300,3500,400)==Gesture::Enabled);
+        CHECK(swipe(500,3800,100)==Gesture::None);
+        CHECK(swipe(500,3700,200)==Gesture::None);
+        CHECK(swipe(500,3800,500)==Gesture::None);
+        CHECK(swipe(500,3300,100)==Gesture::None);
+        CHECK(swipe(500,3900,500)==Gesture::None);
+        Dial cancelled(cfg);
+        cancelled.sample(3800,100,true,0);
+        cancelled.sample(3500,400,true,450);
+        CHECK(cancelled.indicator(450));
+        cancelled.sample(3800,100,true,650);
+        CHECK(!cancelled.indicator(650));
+        CHECK(cancelled.sample(3800,100,false,700).gesture==Gesture::None);
+    }
+    for (auto mode:{ExitArea::Corner,ExitArea::Anywhere,ExitArea::Outside}) {
+        auto profile=s;
+        profile.exitArea=mode;
+        CHECK(profile.save() && Settings::load()==profile);
+    }
+    bad=s;
+    bad.exitArea=ExitArea::Count;
+    CHECK(!bad.save());
+    for (auto mode:{ExitArea::Outside,ExitArea::Corner,ExitArea::Anywhere}) {
+        auto settings=s;
+        settings.exitArea=mode;
+        Dial test(settings);
+        auto corner=[&](int t,int elapsed){
+            test.sample(3800,100,true,t);
+            return test.sample(3800,100,false,t+elapsed).gesture;
+        };
+        CHECK(corner(0,100)==Gesture::None && !test.active());
+        CHECK(corner(1000,1000)==Gesture::Enabled);
+        CHECK(corner(2100,19)==Gesture::None && test.active());
+        CHECK(corner(2200,301)==Gesture::None && test.active());
+        CHECK(corner(2600,20)==Gesture::Disabled && !test.active());
+        CHECK(corner(3000,1000)==Gesture::Enabled);
+        CHECK(corner(4100,300)==Gesture::Disabled && !test.active());
+    }
     Dial d(s);
     d.sample(3800,100,true,0);
-    CHECK(d.sample(3800,100,false,999).isEmpty());
+    CHECK(d.holdProgress(500)==0.5);
+    CHECK(d.sample(3800,100,false,999).gesture==Gesture::None);
     d.sample(3800,100,true,1000);
-    CHECK(!d.sample(3800,100,false,2000).isEmpty() && d.active());
+    CHECK(d.sample(3800,100,false,2000).gesture==Gesture::Enabled && d.active() && !d.indicator(2000));
     d.sample(s.x,s.y,true,2010);
-    CHECK(d.sample(s.x,s.y,false,2029).isEmpty());
+    CHECK(d.sample(s.x,s.y,false,2029).gesture==Gesture::None);
     d.sample(s.x,s.y,true,2030);
-    CHECK(d.sample(s.x,s.y,false,2050) == "Центр");
+    CHECK(d.sample(s.x,s.y,false,2050).action==Action::Mute);
     d.sample(s.x+300,s.y,true,2060);
-    CHECK(d.sample(s.x,s.y+300,true,2070) == "По часовой × 3");
-    CHECK(d.sample(s.x+300,s.y,true,2080) == "Против часовой × 3");
+    auto a=d.sample(s.x,s.y+300,true,2070);
+    CHECK(a.action==Action::Next && a.count==3);
+    auto b=d.sample(s.x+300,s.y,true,2080);
+    CHECK(b.action==Action::Previous && b.count==3);
     d.sample(s.x,s.y,true,2090);
-    CHECK(d.sample(s.x,s.y,false,2200).isEmpty());
-    d.sample(0,0,false,32200);
-    CHECK(!d.active());
+    CHECK(d.sample(s.x,s.y,false,2200).gesture==Gesture::None);
+    d.sample(s.x,s.y,true,2300);
+    CHECK(d.holdProgress(2900)==1);
+    CHECK(d.sample(s.x,s.y,false,2900).action==Action::Play);
+    CHECK(d.sample(s.x,s.y,false,2910).gesture==Gesture::None);
+    d.sample(s.x,s.y,true,3000);
+    d.cancelTouch();
+    CHECK(d.sample(s.x,s.y,false,3700).gesture==Gesture::None);
+    CHECK(d.sample(0,0,false,33700).gesture==Gesture::Timeout && !d.active());
+    Dial lit(Settings{});
+    lit.sample(3800,100,true,0);
+    lit.sample(3800,100,false,1000);
+    CHECK(lit.indicator(1000));
+    lit.sample(0,0,false,31000);
+    CHECK(!lit.indicator(31000));
+    lit.sample(3800,100,true,32000);
+    lit.sample(3800,100,false,33000);
+    lit.sample(2200,800,true,34000);
+    CHECK(!lit.indicator(34000));
+    CHECK(lit.sample(2200,800,false,34100).gesture==Gesture::Disabled && !lit.active());
+    struct Fake {
+        std::vector<Report> reports;
+        std::vector<int> keys;
+        int fail=0;
+        bool report(Report r) {reports.push_back(r); return int(reports.size())!=fail;}
+        bool press(int key) {keys.push_back(key);return true;}
+    } sink;
+    Output out(sink);
+    CHECK(out.send({Gesture::Clockwise,Action::Louder,2},true));
+    CHECK(out.send({Gesture::Tap,Action::Mute},true));
+    CHECK(out.stop() && out.stop());
+    CHECK((sink.keys==std::vector<int>{KEY_VOLUMEUP,KEY_VOLUMEUP,KEY_MUTE}));
+    CHECK((sink.reports==std::vector<Report>{{13,20,3,96,173},{13,20,3,1,173},
+                                             {13,20,3,97,173},{13,20,3,0,173}}));
+    sink.reports.clear();
+    sink.fail=2;
+    CHECK(!out.send({},true) && out.stop() && sink.reports.size()==4);
+    CHECK(out.send({},false) && sink.reports.size()==4);
 }

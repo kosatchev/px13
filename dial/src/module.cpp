@@ -1,4 +1,14 @@
-#include "dial.h"
+#include <QCheckBox>
+#include "JournalPanel.h"
+#include <QComboBox>
+#include <QSlider>
+#include <QHBoxLayout>
+#include "protocol.h"
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingReply>
+#include <QProcess>
+#include <QPushButton>
 #include <KCModule>
 #include <KPluginFactory>
 #include <QElapsedTimer>
@@ -30,23 +40,27 @@ class Preview final : public QWidget {
         pointer = (pos-pad().topLeft()) * (3911 / pad().width());
         pressed = down;
         auto event = dial.sample(qRound(pointer.x()), qRound(pointer.y()), down, clock.elapsed());
-        if (!event.isEmpty()) feedback = event;
+        if (event.gesture!=Gesture::None) feedback = event.text();
         else if (active && !dial.active()) feedback = "Таймер истёк";
-        if (!event.isEmpty() || down || active != dial.active() || !tick.isActive()) update();
+        if (down && dial.holdProgress(clock.elapsed())>=0) tick.start(33);
+        else if (dial.active() && settings.idleSec) tick.start(250);
+        else tick.stop();
+        if (event.gesture!=Gesture::None || down || active != dial.active()) update();
     }
 public:
     explicit Preview(QWidget *parent) : QWidget(parent) {
-        setMinimumSize(310, 196);
+        setMinimumSize(310, 185);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setCursor(Qt::PointingHandCursor);
         setAccessibleName("Проверка сенсорного кольца мышью");
         clock.start();
         connect(&tick, &QTimer::timeout, this, [this] {
-            if (!pressed && dial.active()) sample({}, false);
+            if (pressed) update();
+            else if (dial.active()) sample({}, false);
         });
-        tick.start(250);
     }
     void reset(Settings s) {
+        tick.stop();
         settings = s;
         dial = Dial(s);
         pressed = false;
@@ -75,10 +89,16 @@ public:
         p.drawRoundedRect(rect,12,12);
         p.save();
         p.translate(origin);
+        if (dial.indicator(clock.elapsed())) {
+            QColor glow=accent; glow.setAlpha(36);
+            p.setPen(Qt::NoPen); p.setBrush(glow);
+            const double halo=settings.diameter*scale/2+5;
+            p.drawEllipse(QPointF(),halo,halo);
+        }
         const auto radius = settings.diameter*scale/2;
         const auto button = settings.center*scale/2;
         QColor fill = accent;
-        fill.setAlpha(dial.active() ? 60 : 16);
+        fill.setAlpha(dial.indicator(clock.elapsed()) ? 100 : 16);
         p.setBrush(fill);
         p.setPen(QPen(dial.active() ? accent : outline,2));
         p.drawEllipse(QPointF(),radius,radius);
@@ -94,9 +114,29 @@ public:
         p.setPen(QPen(accent,1.5));
         p.drawRoundedRect(corner,7,7);
         p.drawLine(corner.center()-QPointF(4,-4),corner.center()+QPointF(4,-4));
+        if (settings.swipeToActivate && !dial.active()) {
+            const auto tip=corner.center()+QPointF(-390,390)*scale;
+            p.setPen(QPen(accent,2,Qt::SolidLine,Qt::RoundCap));
+            p.drawLine(corner.center(),tip);
+            p.drawLine(tip,tip+QPointF(0,-8));
+            p.drawLine(tip,tip+QPointF(8,0));
+        }
         p.setPen(palette().text().color());
-        p.drawText(rect.adjusted(0,0,0,-12), Qt::AlignBottom|Qt::AlignHCenter,
-                   feedback.isEmpty() ? "Удерживайте верхний правый угол" : feedback);
+        auto headline = font(); headline.setBold(true);
+        p.setFont(headline);
+        QRectF body = rect.adjusted(14, rect.height()*.48,-14,-8);
+        const double progress=dial.holdProgress(clock.elapsed());
+        QString text=feedback.isEmpty() ? "Кольцо выключено" : feedback;
+        if (progress>=0) {
+            text=progress<1 ? "Удерживайте…" :
+                dial.awaitingSwipe() ? "Проведите вниз-влево ↙" : "Отпустите кнопку мыши";
+            QRectF track(body.left()+20,body.bottom()-8,body.width()-40,4);
+            p.fillRect(track,outline);
+            track.setWidth(track.width()*progress);
+            p.fillRect(track,accent);
+        }
+        p.drawText(body, Qt::AlignCenter|Qt::TextWordWrap, text);
+        p.setFont(font());
         if (pressed) {
             p.setBrush(accent);
             p.drawEllipse(rect.topLeft()+pointer*scale,5,5);
@@ -104,38 +144,131 @@ public:
     }
 };
 
-class DialModule final : public KCModule {
+class Q_DECL_HIDDEN DialModule final : public KCModule {
     Q_OBJECT
     Settings saved;
+    px13::JournalPanel *journal=nullptr;
     struct Field { int Settings::*member; QSpinBox *control; };
+    struct Binding { Action Settings::*member; QComboBox *control; };
     QList<Field> fields;
+    QList<Binding> bindings;
     Preview *preview;
-    QLabel *hint;
+    QLabel *hint, *rate;
+    QCheckBox *light, *enabled, *autoStart;
+    QComboBox *exitArea,*centerTap,*activation;
+    QPushButton *start;
+    QLabel *status;
+    const bool local=qEnvironmentVariableIsSet("PX13_DIAL_CONFIG");
+    bool checking=false;
+    QTimer statusTimer;
+    bool eventFilter(QObject *obj,QEvent *event) override {
+        if (obj==widget()) {
+            if (event->type()==QEvent::Show) {statusTimer.start(1000); checkStatus();}
+            if (event->type()==QEvent::Hide) statusTimer.stop();
+        }
+        return KCModule::eventFilter(obj,event);
+    }
+    QSpinBox *duration;
     bool filling = false;
 
+    void startSession() {
+        if (local) return;
+        if (!QProcess::startDetached("/usr/libexec/px13-dial-session",{"--apply"})) {
+            px13::userEvent("dial","Не удалось запустить обработчик сеанса",true);
+            QMessageBox::warning(widget(),"DialPad","Профиль сохранён. Не удалось запустить обработчик сеанса.");
+        }
+        else status->setText("Применение настроек…");
+    }
+    void checkStatus() {
+        if (local || checking || !widget()->isVisible()) return;
+        auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,"Status");
+        msg.setAutoStartService(false);
+        checking=true;
+        auto *call=new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg,800),this);
+        connect(call,&QDBusPendingCallWatcher::finished,this,[this](QDBusPendingCallWatcher *w) {
+            checking=false;
+            QDBusPendingReply<int> reply=*w;
+            w->deleteLater();
+            using Wire::State;
+            if (reply.isError()) {
+                status->setText(devicePath().isEmpty() ? "Тачпад PX13 не найден" :
+                    (saved.enabled ? "Тачпад подключён · обработчик остановлен" : "Тачпад подключён · DialPad выключен"));
+                start->setVisible(saved.enabled);
+                return;
+            }
+            auto state=State(reply.value());
+            start->setVisible(state!=State::Active && state!=State::Waiting);
+            switch (state) {
+            case State::Waiting: status->setText("Тачпад подключён · ожидание жеста"); break;
+            case State::Active: status->setText("Кольцо активно · для выхода коротко коснитесь правого верхнего угла"); break;
+            case State::Missing: status->setText("Тачпад PX13 недоступен"); break;
+            case State::Busy: status->setText("Тачпад занят другим обработчиком"); break;
+            case State::LightFailed: status->setText("Подсветка недоступна · попробуйте отключить её"); break;
+            case State::KeysFailed: status->setText("Медиаклавиши недоступны · проверьте uinput"); break;
+            case State::Inactive: status->setText("Ожидание активного локального сеанса"); break;
+            case State::Sleeping: status->setText("Ожидание выхода из сна"); break;
+            case State::Locked: status->setText("Экран заблокирован"); break;
+            case State::SeatError: status->setText("Не удалось проверить активный сеанс seat0"); break;
+            case State::BusError: status->setText("Нет соединения с системной шиной D-Bus"); break;
+            case State::LockError: status->setText("logind не сообщил состояние блокировки экрана"); break;
+            case State::GuardError: status->setText("Процесс проверки сеанса не отвечает"); break;
+            case State::PrivilegeError: status->setText("Ошибка разделения прав службы DialPad"); break;
+            case State::Invalid: status->setText("Обработчик отклонил профиль"); break;
+            case State::DeviceError: status->setText("Ошибка ввода · повторное подключение"); break;
+            default: status->setText("Служба DialPad недоступна"); break;
+            }
+        });
+    }
     Settings values() const {
         Settings s;
         for (auto f : fields) s.*f.member = f.control->value();
+        for (auto b : bindings) s.*b.member = Action(b.control->currentIndex());
+        s.light=light->isChecked();
+        s.enabled=enabled->isChecked();
+        s.autoStart=autoStart->isChecked();
+        s.exitArea=ExitArea(exitArea->currentIndex());
+        s.swipeToActivate=activation->currentIndex()==1;
         return s;
     }
     void refresh() {
         if (filling) return;
         auto s = values();
         bool valid = s.valid();
-        setNeedsSave(s != saved);
-        setRepresentsDefaults(s == Settings{});
-        hint->setText(valid ? "Проверьте жесты мышью на схеме. Удерживайте угол и отпустите, затем нажмите центр или проведите по кольцу. Звук и подсветка не изменятся."
-                            : "Проверьте геометрию. Кольцо должно помещаться на тачпаде, а кнопка должна быть меньше кольца.");
+        setNeedsSave(s != saved || (journal && journal->dirty()));
+        setRepresentsDefaults(s == Settings{} && (!journal || !journal->requested()));
+        duration->setEnabled(s.longTap!=Action::None);
+        centerTap->setEnabled(s.exitArea!=ExitArea::Anywhere);
+        autoStart->setEnabled(s.enabled);
+        start->setEnabled(saved.enabled && s==saved);
+        rate->setText(QString("Шагов за оборот — %1").arg(360./s.step,0,'g',3));
+        QString message=QString("Удерживайте правый верхний угол %1 мс").arg(s.holdMs);
+        message+=s.swipeToActivate ? ", проведите вниз-влево и отпустите палец. " : " и отпустите палец. ";
+        switch (s.exitArea) {
+        case ExitArea::Outside: message+="Для выхода коснитесь области вне кольца, включая правый верхний угол."; break;
+        case ExitArea::Corner: message+="Для выхода коротко коснитесь этого же угла."; break;
+        case ExitArea::Anywhere: message+="Короткий тап в любом месте, включая центр, выключит кольцо. Удержание центра работает как обычно."; break;
+        case ExitArea::Count: break;
+        }
+        if (!valid) message = s.longTap!=Action::None && s.longMs<=s.tapMs ?
+            "Удержание центра должно быть длиннее минимального касания." :
+            "Кольцо должно помещаться на тачпаде, а кнопка должна быть меньше кольца.";
+        hint->setText(message);
         preview->setEnabled(valid);
-        if (valid) preview->reset(s);
+        preview->reset(valid ? s : Settings{});
     }
     void fill(Settings s) {
         filling = true;
         for (auto f : fields) f.control->setValue(s.*f.member);
+        for (auto b : bindings) b.control->setCurrentIndex(int(s.*b.member));
+        light->setChecked(s.light);
+        enabled->setChecked(s.enabled);
+        autoStart->setChecked(s.autoStart);
+        exitArea->setCurrentIndex(int(s.exitArea));
+        activation->setCurrentIndex(s.swipeToActivate ? 1 : 0);
         filling = false;
         refresh();
     }
-    void field(QFormLayout *form, QString name, int Settings::*member,
+    QSpinBox *field(QFormLayout *form, QString name, int Settings::*member,
                int lo, int hi, int step, QString unit = {}) {
         auto *box = new QSpinBox;
         box->setRange(lo,hi);
@@ -143,20 +276,51 @@ class DialModule final : public KCModule {
         box->setSuffix(unit);
         if (member == &Settings::idleSec) box->setSpecialValueText("Отключён");
         fields.append({member,box});
-        form->addRow(name,box);
+        if (form) form->addRow(name,box);
         connect(box,&QSpinBox::valueChanged,this,[this]{refresh();});
+        return box;
+    }
+    void binding(QFormLayout *form,QString name,Action Settings::*member,QString id) {
+        auto *box=new QComboBox;
+        box->setObjectName(id);
+        for (int i=0;i<int(Action::Count);++i) box->addItem(actionName(Action(i)));
+        bindings.append({member,box});
+        form->addRow(name,box);
+        connect(box,&QComboBox::currentIndexChanged,this,[this]{refresh();});
     }
 public:
     DialModule(QObject *parent, const KPluginMetaData &data) : KCModule(parent,data) {
         auto *root = new QVBoxLayout(widget());
-        auto *device = new QLabel(devicePath().isEmpty() ? "Тачпад не найден · доступна проверка мышью"
-            : "ProArt PX13   ·   PixArt 093A:3034   ·   " + devicePath());
-        device->setWordWrap(true);
-        root->addWidget(device);
+        auto *switches=new QHBoxLayout;
+        enabled=new QCheckBox("Включить DialPad");
+        enabled->setObjectName("enabled");
+        autoStart=new QCheckBox("Запускать при входе в KDE");
+        autoStart->setObjectName("autoStart");
+        start=new QPushButton("Запустить сейчас");
+        start->hide();
+        switches->addStretch();
+        switches->addWidget(enabled);
+        switches->addSpacing(12);
+        switches->addWidget(autoStart);
+        switches->addWidget(start);
+        switches->addStretch();
+        root->addLayout(switches);
+        status=new QLabel(local ? "Локальный профиль · устройство не используется" : "Проверка подключения…");
+        status->setAlignment(Qt::AlignCenter);
+        status->setWordWrap(true);
+        root->addWidget(status);
+        connect(enabled,&QCheckBox::toggled,this,[this]{refresh();});
+        connect(autoStart,&QCheckBox::toggled,this,[this]{refresh();});
+        connect(start,&QPushButton::clicked,this,[this]{startSession();});
+        if (!local) {
+            connect(&statusTimer,&QTimer::timeout,this,&DialModule::checkStatus);
+            widget()->installEventFilter(this);
+        }
         preview = new Preview(widget());
         root->addWidget(preview,1);
         hint = new QLabel;
         hint->setWordWrap(true);
+        hint->setAlignment(Qt::AlignCenter);
         root->addWidget(hint);
         auto *tabs = new QTabWidget;
         auto page = [tabs](QString name) {
@@ -165,12 +329,53 @@ public:
             auto *form = new QFormLayout(panel);
             form->setFormAlignment(Qt::AlignHCenter|Qt::AlignVCenter);
             form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+            form->setVerticalSpacing(9);
             return form;
         };
-        auto *gestures = page("Жесты");
-        field(gestures,"Шаг вращения",&Settings::step,5,180,5,"°");
+        auto *activationPage=page("Включение");
+        activation=new QComboBox;
+        activation->setObjectName("activation");
+        activation->addItems({"Удержание правого верхнего угла","Удержание и жест вниз-влево ↙"});
+        activationPage->addRow("Способ включения",activation);
+        connect(activation,&QComboBox::currentIndexChanged,this,[this]{refresh();});
+        auto *delay=field(activationPage,"Задержка включения",&Settings::holdMs,100,5000,50," мс");
+        delay->setObjectName("activationMs");
+        delay->setToolTip("Сколько времени держать палец в углу перед отпусканием или началом жеста.");
+        auto *actions=page("Действия");
+        binding(actions,"По часовой стрелке",&Settings::clockwise,"clockwise");
+        binding(actions,"Против часовой стрелки",&Settings::counter,"counter");
+        binding(actions,"Касание центра",&Settings::tap,"tap");
+        centerTap=bindings.last().control;
+        binding(actions,"Удержание центра",&Settings::longTap,"longTap");
+        light=new QCheckBox("Подсвечивать активное кольцо");
+        light->setObjectName("light");
+        activationPage->addRow(QString(),light);
+        connect(light,&QCheckBox::toggled,this,[this]{refresh();});
+        exitArea=new QComboBox;
+        exitArea->setObjectName("exitArea");
+        for (int i=0;i<int(ExitArea::Count);++i) exitArea->addItem(exitAreaName(ExitArea(i)));
+        exitArea->setToolTip("Короткий тап длится от 20 до 300 мс. Вращение сохраняет кольцо активным.");
+        actions->addRow("Выключать тапом",exitArea);
+        connect(exitArea,&QComboBox::currentIndexChanged,this,[this]{refresh();});
+        auto *gestures = page("Чувствительность");
+        auto *row=new QHBoxLayout;
+        auto *slider=new QSlider(Qt::Horizontal);
+        slider->setAccessibleName("Чувствительность вращения");
+        slider->setRange(5,180);
+        slider->setMinimumWidth(130);
+        slider->setToolTip("Чем правее, тем меньше угол для одного шага");
+        auto *step=field(nullptr,{},&Settings::step,5,180,5,"°");
+        slider->setValue(185-step->value());
+        connect(slider,&QSlider::valueChanged,this,[step](int v){step->setValue(185-v);});
+        connect(step,&QSpinBox::valueChanged,this,[slider](int v){slider->setValue(185-v);});
+        row->addWidget(slider);
+        row->addWidget(step);
+        gestures->addRow("Угол одного шага",row);
+        rate=new QLabel;
+        gestures->addRow(QString(),rate);
         field(gestures,"Минимальное касание центра",&Settings::tapMs,0,1000,10," мс");
-        field(gestures,"Удержание правого угла",&Settings::holdMs,100,5000,100," мс");
+        duration=field(gestures,"Удержание центра",&Settings::longMs,100,5000,50," мс");
+        field(gestures,"Удержание угла для выхода",&Settings::exitHoldMs,100,5000,50," мс")->setObjectName("exitHoldMs");
         field(gestures,"Таймер бездействия",&Settings::idleSec,0,600,5," с");
         auto *geometry = page("Геометрия");
         field(geometry,"Центр по X",&Settings::x,200,1800,1);
@@ -178,22 +383,33 @@ public:
         field(geometry,"Диаметр кольца",&Settings::diameter,400,1600,5);
         field(geometry,"Диаметр кнопки",&Settings::center,80,1500,5);
         root->addWidget(tabs);
-        auto *note = new QLabel("Версия 0.1 · Параметры используются в диагностике PX13 при следующем запуске.");
+        auto *note = new QLabel(local ? "Проверка мышью. «Применить» сохраняет только локальный профиль." :
+           "Пока кольцо активно, курсор неподвижен. После выключения он работает со следующего касания. Жесты можно проверить мышью на схеме.");
         note->setWordWrap(true);
         root->addWidget(note);
+        auto localMarker=local ? qEnvironmentVariable("PX13_DIAL_CONFIG")+".logging" : QString{};
+        journal=new px13::JournalPanel("dial","DialPad",false,localMarker);
+        root->addWidget(journal);
+        journal->changed=[this]{refresh();};
         load();
     }
-    void load() override { saved = Settings::load(); fill(saved); }
-    void defaults() override { fill(Settings{}); }
+    void load() override { journal->load(); saved = Settings::load(); fill(saved); }
+    void defaults() override { journal->defaults(); fill(Settings{}); }
     void save() override {
         auto s = values();
+        if (s==saved) {journal->saveUser(); refresh(); return;}
         if (!s.valid() || !s.save()) {
+            if (!local) px13::userEvent("dial","Не удалось сохранить профиль",true);
             QMessageBox::warning(widget(),"DialPad",s.valid() ? "Не удалось записать параметры." : hint->text());
             setNeedsSave(true);
             return;
         }
         saved = s;
+        journal->saveUser();
+        if (!local) px13::userEvent("dial",QString("Профиль сохранён · включён %1 · подсветка %2 · шаг %3°")
+                                  .arg(int(s.enabled)).arg(int(s.light)).arg(s.step));
         refresh();
+        startSession();
     }
 };
 

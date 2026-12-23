@@ -1,0 +1,15 @@
+[Unit]
+Description=PX13 DialPad local session requests
+
+[Socket]
+ListenSequentialPacket=/run/px13-dial.sock
+Accept=yes
+SocketMode=0666
+RemoveOnStop=yes
+MaxConnections=4
+MaxConnectionsPerSource=2
+TriggerLimitIntervalSec=30
+TriggerLimitBurst=30
+
+[Install]
+WantedBy=sockets.target

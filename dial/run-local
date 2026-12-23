@@ -1,18 +1,21 @@
 #!/bin/sh
 set -eu
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-export QT_PLUGIN_PATH="$dir/build/plugins:$dir/../keyboard/build/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
-export XDG_DATA_DIRS="$dir/build/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-mkdir -p "$dir/.local"
+build="$dir/build/local"
+[ -x "$build/px13-dial" ] || build="$dir/build"
+export QT_PLUGIN_PATH="$build/plugins:$dir/../keyboard/build/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
 export PX13_KEYBOARD_CONFIG="$dir/../keyboard/.local/brightness"
+if [ -d "$dir/../keyboard/build/plugins" ]; then mkdir -p "$dir/../keyboard/.local"; fi
+export XDG_DATA_DIRS="$build/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+mkdir -p "$dir/.local/home"
+export HOME="$dir/.local/home" XDG_CONFIG_HOME="$dir/.local/config" XDG_DATA_HOME="$dir/.local/share" XDG_STATE_HOME="$dir/.local/state"
 export TMPDIR="$dir/.local/tmp" XDG_CACHE_HOME="$dir/.local/cache"
 mkdir -p -m 700 "$TMPDIR" "$XDG_CACHE_HOME"
-if [ -d "$dir/../keyboard/build/plugins" ]; then mkdir -p "$dir/../keyboard/.local"; fi
 export PX13_DIAL_CONFIG="$dir/.local/px13dialrc"
 case "${1:-settings}" in
     settings) exec systemsettings kcm_px13_dial ;;
     module) exec kcmshell6 kcm_px13_dial ;;
     list) exec kcmshell6 --list ;;
-    --status|--monitor) exec "$dir/build/px13-dial" "$1" ;;
-    *) echo "run-local [settings|module|list|--status|--monitor]" >&2; exit 2 ;;
+    --status|--monitor|--trial) exec "$build/px13-dial" "$1" ;;
+    *) echo "run-local [settings|module|list|--status|--monitor|--trial]" >&2; exit 2 ;;
 esac

@@ -1,0 +1,34 @@
+[Unit]
+Description=PX13 DialPad input handler
+After=systemd-logind.service
+PartOf=px13-dial.socket
+
+[Service]
+SyslogIdentifier=px13-dial-worker
+Type=exec
+StandardInput=socket
+StandardOutput=journal
+DynamicUser=yes
+User=px13-dial
+# Open the selected devices, then drop to the dynamic UID before processing.
+ExecStart=!/usr/libexec/px13-dial-worker
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+DevicePolicy=closed
+DeviceAllow=char-input r
+DeviceAllow=char-hidraw rw
+DeviceAllow=/dev/uinput rw
+TimeoutStopSec=3
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+UMask=0077

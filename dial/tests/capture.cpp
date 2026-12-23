@@ -1,0 +1,231 @@
+#include "capture.h"
+#include "protocol.h"
+#include <vector>
+#include <climits>
+#define CHECK(condition) do { if (!(condition)) qFatal("Failed at line %d: %s", __LINE__, #condition); } while (false)
+
+struct Device {
+    std::vector<bool> grabs;
+    std::vector<Report> lights;
+    std::vector<int> keys;
+    bool canGrab=true,canLight=true,canPress=true;
+    bool grab(bool on) {grabs.push_back(on);return canGrab;}
+    bool report(Report r) {lights.push_back(r);return canLight;}
+    bool press(int key) {keys.push_back(key);return canPress;}
+};
+static void activate(Capture<Device> &c,qint64 ms=0) {
+    CHECK(c.frame(3800,100,true,false,ms));
+    CHECK(!c.active());
+    CHECK(c.frame(3800,100,false,false,ms+1000));
+    CHECK(c.active());
+}
+int main() {
+    Settings s;
+    {
+        Device preview;
+        Capture hold(preview,s);
+        CHECK(hold.waitMs(0,0)==30000);
+        CHECK(hold.frame(3800,100,true,false,0));
+        CHECK(hold.tick(999) && preview.lights.empty());
+        CHECK(hold.waitMs(999,900)==1);
+        CHECK(hold.tick(1000) && preview.lights.size()==2);
+        CHECK(!hold.active() && preview.grabs.empty());
+        CHECK(hold.frame(3799,101,true,false,1100) && preview.lights.size()==2);
+        CHECK(hold.frame(0,0,false,false,1150) && hold.active());
+        CHECK(hold.waitMs(1150,1150)==500);
+        CHECK(preview.lights.size()==2 && preview.grabs.size()==1);
+        CHECK(hold.stop() && preview.lights.size()==4);
+        CHECK(hold.frame(3800,100,true,false,2000));
+        CHECK(hold.tick(3000) && preview.lights.size()==6);
+        CHECK(hold.frame(3400,200,true,false,3010) && preview.lights.size()==8);
+        CHECK(hold.frame(0,0,false,false,3020) && !hold.active());
+        CHECK(hold.frame(3800,100,true,false,4000) && hold.tick(5050));
+        CHECK(hold.frame(3800,100,true,true,5060) && preview.lights.size()==12);
+        CHECK(hold.frame(0,0,false,false,5070) && !hold.active());
+        CHECK(preview.keys.empty());
+        auto dark=s;
+        dark.light=false;
+        CHECK(hold.configure(dark));
+        CHECK(hold.frame(3800,100,true,false,6000) && hold.tick(7000));
+        CHECK(hold.frame(0,0,false,false,7010) && hold.active());
+        CHECK(hold.stop() && preview.lights.size()==12);
+    }
+    {
+        Device device;
+        auto custom=s;
+        custom.exitHoldMs=650;
+        Capture hold(device,custom);
+        activate(hold);
+        CHECK(hold.frame(3800,100,true,false,1200));
+        CHECK(hold.tick(1849) && device.lights.size()==2);
+        CHECK(hold.tick(1850) && device.lights.size()==4);
+        CHECK(device.lights.back()[3]==0 && hold.active() && device.grabs.size()==1);
+        CHECK(hold.tick(1900) && device.lights.size()==4);
+        // Sliding away cancels the toggle and restores the active light.
+        CHECK(hold.frame(3400,200,true,false,1910) && device.lights.size()==6);
+        CHECK(device.lights.back()[3]==1);
+        CHECK(hold.frame(0,0,false,false,1950) && hold.active());
+        CHECK(hold.frame(3800,100,true,false,2000));
+        CHECK(hold.frame(3800,100,true,false,2650) && device.lights.size()==8);
+        CHECK(hold.frame(0,0,false,false,2750) && !hold.active());
+        CHECK(device.grabs.size()==2 && device.lights.size()==8 && device.keys.empty());
+    }
+    auto valid=Wire::encode(s);
+    CHECK(Wire::decode(valid)==s);
+    CHECK(!Wire::decode(valid,sizeof(valid)-4) && !Wire::decode(valid,sizeof(valid)+4));
+    auto legacy=valid;
+    legacy[0]=1;
+    CHECK(!Wire::decode(legacy) && Wire::decode(legacy,15*sizeof(int32_t))==s);
+    legacy[0]=2;
+    legacy[3]=650;
+    auto old=Wire::decode(legacy,16*sizeof(int32_t));
+    CHECK(old && old->holdMs==650 && old->exitHoldMs==650 && !old->swipeToActivate);
+    CHECK(!Wire::decode(legacy));
+    {
+        Settings swipe;
+        swipe.swipeToActivate=true;
+        swipe.holdMs=350;
+        CHECK(Wire::decode(Wire::encode(swipe))==swipe);
+        auto invalid=Wire::encode(swipe);
+        invalid[16]=2;
+        CHECK(!Wire::decode(invalid));
+        Device dev;
+        Capture pad(dev,swipe);
+        CHECK(pad.frame(3800,100,true,false,0));
+        CHECK(pad.tick(350) && dev.lights.empty());
+        CHECK(pad.frame(3500,400,true,false,510));
+        CHECK(dev.lights.size()==2 && dev.grabs.empty());
+        CHECK(pad.frame(0,0,false,false,560) && pad.active());
+        CHECK(pad.frame(3800,100,true,false,700));
+        CHECK(pad.frame(0,0,false,false,790) && !pad.active());
+        CHECK(pad.frame(3800,100,true,false,1200));
+        CHECK(pad.frame(3500,400,true,false,1800));
+        CHECK(pad.frame(3400,500,true,true,1810));
+        CHECK(pad.frame(0,0,false,false,1860) && !pad.active());
+        CHECK(dev.keys.empty() && dev.grabs.size()==2);
+    }
+    {
+        auto cfg=s;
+        cfg.exitArea=ExitArea::Corner;
+        CHECK(!needsReopen(s,cfg) && Wire::decode(Wire::encode(cfg))==cfg);
+        Device dev;
+        Capture pad(dev,cfg);
+        activate(pad);
+        CHECK(pad.frame(2000,1111,true,false,1200) && pad.tick(1250));
+        CHECK(pad.frame(0,0,false,false,1300) && pad.active() && dev.lights.size()==2);
+        CHECK(pad.frame(cfg.x,cfg.y,true,false,1400));
+        CHECK(pad.frame(0,0,false,false,1500) && dev.keys==std::vector<int>{KEY_MUTE});
+        CHECK(pad.frame(3800,100,true,false,1600));
+        CHECK(pad.frame(0,0,false,false,1700) && !pad.active());
+        CHECK(dev.lights.size()==4 && dev.grabs.size()==2 && !dev.grabs.back());
+    }
+    {
+        auto cfg=s;
+        cfg.exitArea=ExitArea::Anywhere;
+        cfg.longTap=Action::Play;
+        cfg.step=5;
+        CHECK(Wire::decode(Wire::encode(cfg))==cfg);
+        for (auto point : {std::pair{2000,1111}, {cfg.x,cfg.y}, {cfg.x+300,cfg.y}, {3800,100}}) {
+            Device dev;
+            Capture pad(dev,cfg);
+            activate(pad);
+            CHECK(pad.frame(point.first,point.second,true,false,1200));
+            CHECK(pad.frame(point.first+4,point.second+3,true,false,1220));
+            CHECK(pad.tick(1240) && pad.active() && dev.lights.size()==2);
+            CHECK(pad.frame(0,0,false,false,1280) && !pad.active());
+            CHECK(dev.keys.empty() && dev.lights.size()==4 && !dev.grabs.back());
+            CHECK(pad.frame(3800,100,true,false,1300));
+            CHECK(pad.frame(0,0,false,false,1400) && !pad.active());
+        }
+        Device dev;
+        Capture pad(dev,cfg);
+        activate(pad);
+        // A short but complete rotation step is not a tap, even within the motion tolerance.
+        CHECK(pad.frame(cfg.x+300,cfg.y,true,false,1200));
+        CHECK(pad.frame(cfg.x+300,cfg.y+30,true,false,1240));
+        CHECK(pad.frame(0,0,false,false,1280) && pad.active());
+        CHECK(dev.keys==std::vector<int>{KEY_VOLUMEUP});
+        // A swipe returning to the origin and a slow contact must both be ignored.
+        CHECK(pad.frame(2500,1000,true,false,1300));
+        CHECK(pad.frame(2700,1000,true,false,1350));
+        CHECK(pad.frame(2500,1000,true,false,1380));
+        CHECK(pad.frame(0,0,false,false,1400) && pad.active());
+        CHECK(pad.frame(2500,1000,true,false,1500));
+        CHECK(pad.frame(0,0,false,false,1900) && pad.active());
+        CHECK(pad.frame(cfg.x,cfg.y,true,false,2000));
+        CHECK(pad.frame(0,0,false,false,2600) && pad.active());
+        CHECK((dev.keys==std::vector<int>{KEY_VOLUMEUP,KEY_PLAYPAUSE}));
+        CHECK(pad.stop());
+    }
+    for (size_t i=0;i<valid.size();++i) {
+        auto p=valid;
+        for (auto v:{INT_MIN,-1,INT_MAX}) {
+            p[i]=v;
+            CHECK(!Wire::decode(p));
+        }
+    }
+    Device d;
+    Capture c(d,s);
+    CHECK(c.frame(s.x,s.y,true,false,10) && c.frame(s.x,s.y,false,false,60));
+    CHECK(d.grabs.empty() && d.keys.empty());
+    activate(c,100);
+    CHECK(d.grabs==std::vector<bool>{true} && d.lights.size()==2);
+    CHECK(c.frame(s.x,s.y,true,false,1200) && c.frame(s.x,s.y,false,false,1220));
+    CHECK(d.keys==std::vector<int>{KEY_MUTE});
+    CHECK(c.frame(2400,600,true,false,1300) && c.active());
+    CHECK(d.lights.size()==4 && d.lights.back()[3]==0 && d.grabs.size()==1);
+    CHECK(c.tick(1320) && d.lights.size()==4);
+    CHECK(c.frame(s.x,s.y,true,false,1350) && c.active());
+    CHECK(c.frame(s.x,s.y,false,false,1400) && !c.active());
+    CHECK((d.grabs==std::vector<bool>{true,false} && d.lights.size()==4 && d.keys.size()==1));
+    activate(c,2000);
+    CHECK(c.frame(s.x,s.y,true,false,3100));
+    CHECK(c.frame(s.x,s.y,true,true,3200) && c.active());
+    CHECK(c.frame(s.x,s.y,false,false,3300) && !c.active() && d.keys.size()==1);
+    activate(c,4000);
+    CHECK(c.tick(34999) && c.active());
+    CHECK(c.tick(35000) && !c.active());
+    activate(c,36000);
+    CHECK(c.frame(3800,100,true,false,37100));
+    CHECK(c.frame(3800,100,false,false,38100) && !c.active());
+    activate(c,39000);
+    CHECK(c.frame(s.x,s.y,true,false,40100));
+    Settings next=s;
+    next.step=15;
+    CHECK(!needsReopen(s,next));
+    CHECK(c.configure(next) && c.active());
+    CHECK(c.frame(s.x,s.y,false,false,40300) && !c.active() && d.keys.size()==1);
+    activate(c,41000);
+    // Across -180/+180, 22 degrees clockwise results in one step.
+    CHECK(c.frame(s.x-300,s.y+60,true,false,42100));
+    CHECK(c.frame(s.x-300,s.y-60,true,false,42120));
+    CHECK(d.keys.size()==2 && d.keys.back()==KEY_VOLUMEUP);
+    CHECK(c.frame(s.x,s.y,true,false,42150));
+    CHECK(c.frame(s.x,s.y,false,false,42200) && d.keys.size()==2);
+    CHECK(c.frame(s.x,s.y,true,false,42300) && c.tick(52300) && !c.active());
+    CHECK(c.frame(s.x,s.y,false,false,52400) && d.keys.size()==2);
+    CHECK(c.stop() && c.stop() && !d.grabs.back());
+
+    Device errors;
+    Capture failure(errors,s);
+    errors.canGrab=false;
+    CHECK(failure.frame(3800,100,true,false,0));
+    CHECK(!failure.frame(3800,100,false,false,1000) && errors.lights.empty());
+    CHECK(failure.stop());
+    errors.canGrab=true;
+    errors.canLight=false;
+    CHECK(failure.frame(3800,100,true,false,2000));
+    CHECK(!failure.frame(3800,100,false,false,3000));
+    CHECK(!failure.stop() && !errors.grabs.back() && !failure.active());
+    errors.canLight=true;
+    CHECK(failure.stop());
+    next.light=false;
+    CHECK(needsReopen(s,next));
+    Device dark;
+    Capture silent(dark,next);
+    activate(silent);
+    dark.canPress=false;
+    CHECK(silent.frame(s.x,s.y,true,false,1100));
+    CHECK(!silent.frame(s.x,s.y,false,false,1200));
+    CHECK(silent.stop() && !dark.grabs.back() && dark.lights.empty());
+}

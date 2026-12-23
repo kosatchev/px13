@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=PX13 DialPad
+OnlyShowIn=KDE;
+NoDisplay=true
+TryExec=/usr/libexec/px13-dial-session
+Exec=/usr/libexec/px13-dial-session --login

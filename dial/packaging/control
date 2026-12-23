@@ -1,0 +1,10 @@
+Package: px13-dial
+Version: 0.3.7
+Architecture: amd64
+Section: kde
+Priority: optional
+Maintainer: PX13 local build <px13@localhost>
+Depends: libc6 (>= 2.38), libstdc++6, libgcc-s1, libevdev2, libsystemd0 (>= 255), systemd (>= 255), init-system-helpers, dbus, systemsettings, qt6-base (>= 6.12), kf6-kcmutils (>= 6.33), kf6-kcoreaddons (>= 6.33), kf6-kconfig (>= 6.33)
+Description: ASUS ProArt PX13 DialPad for KDE neon
+ Configure a PixArt 093A:3034 ring in Plasma 6. The session agent and
+ hardware capture are opt-in. The device worker runs on demand.

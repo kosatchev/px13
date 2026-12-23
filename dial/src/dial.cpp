@@ -15,16 +15,66 @@ struct Field { const char *name; int Settings::*member; };
 constexpr Field fields[] = {
     {"StepDegrees", &Settings::step}, {"TapMs", &Settings::tapMs},
     {"ActivationMs", &Settings::holdMs}, {"IdleSeconds", &Settings::idleSec},
+    {"ExitHoldMs", &Settings::exitHoldMs},
     {"X", &Settings::x}, {"Y", &Settings::y},
-    {"Diameter", &Settings::diameter}, {"CenterDiameter", &Settings::center}
+    {"Diameter", &Settings::diameter}, {"CenterDiameter", &Settings::center},
+    {"LongTapMs", &Settings::longMs}
 };
+struct Binding { const char *name; Action Settings::*member; };
+constexpr Binding bindings[] = {
+    {"Clockwise", &Settings::clockwise}, {"Counterclockwise", &Settings::counter},
+    {"Tap", &Settings::tap}, {"LongTap", &Settings::longTap}
+};
+struct Choice { const char *id; const char *label; };
+constexpr Choice choices[] = {
+    {"none","Без действия"}, {"volume-up","Громче"}, {"volume-down","Тише"},
+    {"mute","Включить / выключить звук"}, {"play","Воспроизведение / пауза"},
+    {"next","Следующий трек"}, {"previous","Предыдущий трек"},
+    {"brightness-up","Экран ярче"}, {"brightness-down","Экран темнее"}
+};
+static_assert(std::size(choices)==size_t(Action::Count));
+constexpr Choice exitAreas[] = {
+    {"outside","Вне кольца, включая угол"},
+    {"corner","Только в правом верхнем углу"},
+    {"anywhere","В любой области тачпада"}
+};
+static_assert(std::size(exitAreas)==size_t(ExitArea::Count));
+constexpr int exitMinMs=20, exitMaxMs=300, exitSlop=60;
+}
+
+QString exitAreaName(ExitArea area) {
+    return QString::fromUtf8(exitAreas[int(area)].label);
+}
+
+QString actionName(Action a) {
+    return QString::fromUtf8(choices[int(a)].label);
+}
+
+QString Event::text() const {
+    QString label;
+    switch (gesture) {
+    case Gesture::None: return {};
+    case Gesture::Enabled: return "Кольцо включено";
+    case Gesture::Disabled: return "Кольцо выключено";
+    case Gesture::Timeout: return "Таймер истёк";
+    case Gesture::Clockwise: label="По часовой"; break;
+    case Gesture::Counter: label="Против часовой"; break;
+    case Gesture::Tap: label="Касание"; break;
+    case Gesture::LongTap: label="Удержание"; break;
+    }
+    return label + " · " + actionName(action) + (count>1 ? QString(" × %1").arg(count) : QString());
 }
 
 bool Settings::valid() const
 {
-    return step >= 5 && step <= 180 && tapMs >= 0 && tapMs <= 1000 &&
-        holdMs >= 100 && holdMs <= 5000 && idleSec >= 0 && idleSec <= 600 &&
-        diameter >= 400 && diameter <= 1600 && center >= 80 && center < diameter &&
+    for (auto b : bindings)
+        if (this->*b.member < Action::None || this->*b.member >= Action::Count) return false;
+    return exitArea>=ExitArea::Outside && exitArea<ExitArea::Count &&
+        step >= 5 && step <= 180 && tapMs >= 0 && tapMs <= 1000 &&
+        longMs >= 100 && longMs <= 5000 && (longTap==Action::None || longMs>tapMs) &&
+        holdMs >= 100 && holdMs <= 5000 && exitHoldMs >= 100 && exitHoldMs <= 5000 &&
+        idleSec >= 0 && idleSec <= 600 &&
+        diameter >= 400 && diameter <= 1600 && center >= 80 && center <= 1500 && center < diameter &&
         x >= 200 && x <= 1800 && y >= 200 && y <= 1500 &&
         2*x >= diameter && 2*y >= diameter;
 }
@@ -36,6 +86,21 @@ Settings Settings::load()
     Settings s;
     for (auto f : fields)
         s.*f.member = group.readEntry(f.name, s.*f.member);
+    // Older profiles shared one duration for activation and exit.
+    if (!group.hasKey("ExitHoldMs")) s.exitHoldMs=s.holdMs;
+    s.swipeToActivate=group.readEntry("SwipeToActivate",false);
+    s.light=group.readEntry("Light",s.light);
+    s.enabled=group.readEntry("Enabled",false);
+    s.autoStart=group.readEntry("AutoStart",false);
+    auto area=group.readEntry("ExitTapArea",QString{});
+    for (int i=0;i<int(ExitArea::Count);++i)
+        if (area==QLatin1String(exitAreas[i].id)) s.exitArea=ExitArea(i);
+    for (auto b : bindings) {
+        const auto id=group.readEntry(b.name,QString::fromLatin1(choices[int(s.*b.member)].id));
+        s.*b.member=Action::None;
+        for (int i=0;i<int(Action::Count);++i)
+            if (id==QLatin1String(choices[i].id)) s.*b.member=Action(i);
+    }
     return s.valid() ? s : Settings{};
 }
 
@@ -46,6 +111,13 @@ bool Settings::save() const
     KConfigGroup group(&file, "DialPad");
     for (auto f : fields)
         group.writeEntry(f.name, this->*f.member);
+    for (auto b : bindings)
+        group.writeEntry(b.name,QString::fromLatin1(choices[int(this->*b.member)].id));
+    group.writeEntry("Light",light);
+    group.writeEntry("SwipeToActivate",swipeToActivate);
+    group.writeEntry("Enabled",enabled);
+    group.writeEntry("AutoStart",autoStart);
+    group.writeEntry("ExitTapArea",QString::fromLatin1(exitAreas[int(exitArea)].id));
     return file.syncNow();
 }
 
@@ -65,33 +137,92 @@ QString devicePath()
     return result;
 }
 
-QString Dial::sample(int x, int y, bool down, qint64 ms)
+double Dial::holdProgress(qint64 ms) const
 {
-    if (phase == Up && on && s.idleSec && ms-last >= s.idleSec*1000)
+    int total=phase==Corner ? cornerDelay() : phase==Center && s.longTap!=Action::None ? s.longMs : 0;
+    return total ? std::min(1.,double(ms-start)/total) : -1;
+}
+
+static bool isCorner(int x,int y) {
+    return x >= 3911-246 && x<=3911 && y>=0 && y <= 246;
+}
+
+Event Dial::sample(int x, int y, bool down, qint64 ms)
+{
+    if (phase == Up && on && s.idleSec && ms-last >= s.idleSec*1000) {
         on = false;
-    const bool corner = x >= 3911-246 && y <= 246;
+        if (!down) return {Gesture::Timeout};
+    }
+    const bool corner = isCorner(x,y);
+    if (!on && phase!=Corner && (phase!=Up || !down || !corner)) {
+        phase=down ? Ignore : Up;
+        return {};
+    }
+    if (down && (x<0 || x>3911 || y<0 || y>2382)) {
+        cancelTouch();
+        return {};
+    }
     const double r = std::hypot(x-s.x, y-s.y);
-    const double a = std::atan2(y-s.y, x-s.x)*180/std::numbers::pi;
+    // A stroke that returns to its starting point is still a stroke.
+    if (phase!=Up && tapCandidate && std::hypot(x-startX,y-startY)>exitSlop)
+        tapCandidate=false;
     if (!down) {
         const auto previous = phase;
         phase = Up;
         if (previous == Up) return {};
         last = ms;
-        if (previous == Center && ms-start >= s.tapMs) return "Центр";
-        if (previous == Corner && ms-start >= s.holdMs) {
+        const auto elapsed=ms-start;
+        const bool shortTap=tapCandidate && elapsed>=exitMinMs && elapsed<=exitMaxMs;
+        const bool enable=s.swipeToActivate ? swiped : corner && elapsed>=s.holdMs;
+        const bool disable=corner && (elapsed>=s.exitHoldMs || shortTap);
+        if (previous==Corner && (on ? disable : enable)) {
             on = !on;
-            return on ? "Включено" : "Выключено";
+            return {on ? Gesture::Enabled : Gesture::Disabled};
+        }
+        if (previous == Center && 2*r < s.center && ms-start >= s.tapMs) {
+            if (s.longTap!=Action::None && ms-start>=s.longMs)
+                return {Gesture::LongTap,s.longTap};
+            if (s.exitArea!=ExitArea::Anywhere) return {Gesture::Tap,s.tap};
+        }
+        if ((previous==Outside && s.exitArea==ExitArea::Outside) ||
+            (s.exitArea==ExitArea::Anywhere && shortTap &&
+             (previous==Center || previous==Ring || previous==Outside))) {
+            on=false;
+            return {Gesture::Disabled};
         }
         return {};
     }
     last = ms;
     if (phase == Up) {
         start = ms;
+        startX=x;
+        startY=y;
+        swiped=false;
+        tapCandidate=on;
         remainder = 0;
-        angle = a;
         if (corner) phase = Corner;
-        else if (!on || 2*r > s.diameter) phase = Ignore;
-        else phase = 2*r < s.center ? Center : Ring;
+
+        else if (2*r > s.diameter) phase = Outside;
+        else if (2*r < s.center) phase = Center;
+        else {
+            phase=Ring;
+            angle=std::atan2(y-s.y,x-s.x)*180/std::numbers::pi;
+            return {};
+        }
+    }
+    if (phase==Corner && !on && s.swipeToActivate) {
+        // Absolute pad units. Require a stationary start, then a down-left diagonal.
+        const int dx=startX-x,dy=y-startY;
+        constexpr int jitter=60, distance=200;
+        if (ms-start<s.holdMs) {
+            if (!corner || std::abs(dx)>jitter || std::abs(dy)>jitter) phase=Ignore;
+        } else if (dx < -jitter || dy < -jitter ||
+                   (std::max(dx,dy)>=distance && std::max(dx,dy)>3*std::min(dx,dy))) {
+            phase=Ignore;
+        } else {
+            swiped=dx>=distance && dy>=distance && std::max(dx,dy)<=2*std::min(dx,dy);
+        }
+        return {};
     }
     if ((phase == Corner && !corner) || (phase == Center && 2*r >= s.center))
         phase = Ignore;
@@ -100,10 +231,13 @@ QString Dial::sample(int x, int y, bool down, qint64 ms)
         phase = Ignore;
         return {};
     }
+    const double a=std::atan2(y-s.y,x-s.x)*180/std::numbers::pi;
     remainder += std::remainder(a-angle, 360.);
     angle = a;
     int steps = int(remainder / s.step);
     remainder -= steps*s.step;
     if (!steps) return {};
-    return QString(steps > 0 ? "По часовой × %1" : "Против часовой × %1").arg(std::abs(steps));
+    tapCandidate=false;
+    return {steps>0 ? Gesture::Clockwise : Gesture::Counter,
+            steps>0 ? s.clockwise : s.counter,std::abs(steps)};
 }
