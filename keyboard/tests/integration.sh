@@ -94,3 +94,16 @@ sed -e 's/^    true$/    echo 85 > "$limit"/' check > changed
 if bash changed --trial-80 >log 2>&1; then exit 1; fi
 test "$(<"$limit")" = 85
 echo 'PASS BAT0 control experiment: no writes on Full, restore 100, preserve external 85'
+
+# Read-only snapshot under the same isolated tree.
+mkdir -p sys/module/asus_wmi/parameters sys/class/leds/asus::kbd_backlight
+sed -e 's@=/sys/@=./sys/@g' "$project/keyboard/check-device.sh" > snapshot
+if bash snapshot >log 2>&1; then exit 1; fi
+echo Y > sys/module/asus_wmi/parameters/px13_charge
+echo Y > sys/module/asus_wmi/parameters/px13_pwm
+echo 255 > sys/class/leds/asus::kbd_backlight/max_brightness
+echo factory > sys/class/leds/asus::kbd_backlight/px13_steps
+bash snapshot > log
+grep -qx 'charge_control_end_threshold=85' log
+grep -qx 'px13_steps=factory' log
+echo 'PASS post-boot snapshot'
