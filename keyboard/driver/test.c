@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "steps.h"
+#include "charge.h"
 
 struct asus_wmi {
 	bool px_changed, px_fault;
@@ -33,6 +34,15 @@ int main(void)
 	char all[301];
 	size_t n = 0;
 
+	for (int raw = 0; raw <= 255; raw++) {
+		int v = raw & 127;
+		assert(px13_saved_limit(raw, raw) == (v > 0 && v <= 100 ? v : -EINVAL));
+		assert(px13_saved_limit(raw, raw ^ 128) < 0);
+	}
+	assert(px13_saved_limit(-EIO, -EIO) < 0);
+	assert(px13_saved_limit(256, 256) < 0);
+	assert(px13_saved_limit(0xd0, 0xd0) == 80);
+	assert(px13_saved_limit(0xd5, 0xd5) == 85);
 	assert(!parse_steps("1,2,5,10,30\n", 12, &steps));
 	for (size_t i = 0; i < sizeof(bad)/sizeof(*bad); i++)
 		assert(parse_steps(bad[i], strlen(bad[i]), &steps) == -EINVAL);

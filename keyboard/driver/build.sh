@@ -16,7 +16,9 @@ if [[ -x "$sdk/bin/$cc" ]]; then
 fi
 "$cc" "${flags[@]}" -Wall -Wextra -Werror -O2 test.c -o build/test
 build/test
-cp upstream/asus-wmi.{c,h} steps.h firmware.h transaction.h px13.h build/module/
+"$cc" "${flags[@]}" -Wall -Wextra -Werror -O2 test-charge.c -o build/test-charge
+build/test-charge
+cp upstream/asus-wmi.{c,h} steps.h charge.h battery.h firmware.h transaction.h px13.h build/module/
 patch --batch --fuzz=0 -d build/module -p1 < patches/px13.patch
 echo 'obj-m += asus-wmi.o' > build/module/Kbuild
 if [[ ${1:-} == package ]]; then echo "ccflags-y += -DPX13_PACKAGE" >> build/module/Kbuild; fi

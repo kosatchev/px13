@@ -9,19 +9,36 @@
 +	acpi_handle px_ec;
 +	bool px_enabled, px_fault, px_changed;
 +	int px_initial, px_last;
-@@ -1537,0 +1545,2 @@
+@@ -1538,0 +1546,3 @@
 +#include "firmware.h"
++#include "battery.h"
 +
-@@ -1690,0 +1698,2 @@
+@@ -1553,0 +1564 @@
++	guard(mutex)(&px13_charge_lock);
+@@ -1571,0 +1583,3 @@
++	guard(mutex)(&px13_charge_lock);
++	if (charge_end_threshold < 0)
++		return charge_end_threshold;
+@@ -1589,0 +1604 @@
++	guard(mutex)(&px13_charge_lock);
+@@ -1594,6 +1609 @@
+-	/* The charge threshold is only reset when the system is power cycled,
+-	 * and we can't get the current threshold so let set it to 100% when
+-	 * a battery is added.
+-	 */
+-	asus_wmi_set_devstate(ASUS_WMI_DEVID_RSOC, 100, NULL);
+-	charge_end_threshold = 100;
++	charge_end_threshold = px13_boot_limit(!strcmp(battery->desc->name, "BAT0"));
+@@ -1690,0 +1701,2 @@
 +#include "px13.h"
 +
-@@ -1724,0 +1734,5 @@
+@@ -1724,0 +1737,5 @@
 +	if (asus->px_enabled) {
 +		px13_flush(asus, false);
 +		return;
 +	}
 +
-@@ -1747,0 +1762,10 @@
+@@ -1747,0 +1765,10 @@
 +	if (asus->px_enabled) {
 +		switch (event) {
 +		case ASUS_EV_BRTUP: px13_key(asus, 1); break;
@@ -32,30 +49,30 @@
 +		return 0;
 +	}
 +
-@@ -1817,0 +1842,4 @@
+@@ -1817,0 +1845,4 @@
 +	if (asus->px_enabled) {
 +		px13_flush(asus, true);
 +		return;
 +	}
-@@ -1870,0 +1899,2 @@
+@@ -1870,0 +1902,2 @@
 +	struct asus_wmi *asus = container_of(led_cdev, struct asus_wmi, kbd_led);
 +
-@@ -1874,0 +1905,2 @@
+@@ -1874,0 +1908,2 @@
 +	if (asus->px_enabled)
 +		return px13_set(asus, value);
-@@ -1894,0 +1927,5 @@
+@@ -1894,0 +1930,5 @@
 +	if (asus->px_enabled) {
 +		guard(mutex)(&asus->px_io);
 +		return px13_read(asus);
 +	}
 +
-@@ -2040,0 +2078,2 @@
+@@ -2040,0 +2081,2 @@
 +	if (asus->px_enabled && asus->px_changed && !asus->px_fault)
 +		px13_apply(asus, asus->px_initial, true);
-@@ -2081,0 +2121,2 @@
+@@ -2081,0 +2124,2 @@
 +		else
 +			px13_init(asus, led_val);
-@@ -4580,0 +4622,9 @@
+@@ -4580,0 +4625,9 @@
 +		return;
 +	}
 +
