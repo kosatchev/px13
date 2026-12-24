@@ -11,15 +11,22 @@ inline void require(bool condition, const char *why) {
 }
 inline bool valid(int n) { return !n || (n>=600 && n<=2850 && n%50==0); }
 
-struct Config {
+struct Policy {
     bool enabled=false;
-    std::array<int,3> caps{1500,2000,0};
+    std::array<int,3> caps{};
     int manual=0; // 0 follows the profile
-    bool operator==(const Config &) const = default;
+    bool operator==(const Policy &) const = default;
     void validate() const {
         for (auto n:caps) require(valid(n),"Некорректный лимит профиля");
         require(valid(manual),"Некорректный ручной лимит");
     }
+};
+struct Config {
+    Policy mains{false,{1500,2000,0}};
+    Policy battery{};
+    bool operator==(const Config &) const = default;
+    const Policy &policy(bool ac) const { return ac ? mains : battery; }
+    void validate() const { mains.validate(); battery.validate(); }
 };
 struct Input {
     bool ac=false;
@@ -30,9 +37,10 @@ struct Input {
 inline int target(const Config &c,Input in,int trial=0) {
     c.validate();
     require(valid(trial),"Недопустимый лимит пробы");
-    if (!in.ac || !in.safe || in.profile<0 || in.profile>=3) return 0;
+    if (!in.safe || in.profile<0 || in.profile>=3) return 0;
     if (trial) return trial;
-    return c.enabled ? (c.manual ? c.manual : c.caps[in.profile]) : 0;
+    const auto &p=c.policy(in.ac);
+    return p.enabled ? (p.manual ? p.manual : p.caps[in.profile]) : 0;
 }
 struct State {
     std::string mode;
@@ -81,22 +89,25 @@ template<class IO> struct Control {
         require(io.state()==stock,"Возврат auto не подтверждён");
         io.clear();
     }
-    void set(int cap) {
+    void set(int cap,bool expectedAC) {
         require(valid(cap),"Лимит вне диапазона");
-        if (!cap || !io.online()) { release(); return; }
+        if (!cap || io.online()!=expectedAC) { release(); return; }
         auto prev=io.load();
-        if (prev && prev->phase==active && io.state()==stock) {
-            io.clear();
-            throw std::runtime_error("Стороннее управление вернуло GPU в auto");
+        if (prev && prev->phase==active) {
+            const auto current=io.state();
+            if (current==stock) {
+                io.clear();
+                throw std::runtime_error("Стороннее управление вернуло GPU в auto");
+            }
+            if (prev->limit==cap && prev->id==io.id() &&
+                current==State{"manual",600,cap}) return;
         }
-        if (prev && prev->limit==cap && prev->phase==active && prev->id==io.id() &&
-            io.state()==State{"manual",600,cap}) return;
         release();
         require(io.state()==stock,"GPU уже управляется другой программой");
         Record r{io.id(),cap,starting};
         io.save(r);
         try {
-            if (io.state()!=stock || !io.online()) {
+            if (io.state()!=stock || io.online()!=expectedAC) {
                 io.clear();
                 throw std::runtime_error("Условия изменились перед записью");
             }
@@ -104,14 +115,14 @@ template<class IO> struct Control {
             require(io.state()==State{"manual",600,2900},"Режим manual не подтверждён");
             r.phase=editing;
             io.save(r);
-            require(io.online(),"Отключено питание");
+            require(io.online()==expectedAC,"Источник питания изменился");
             io.od("s 1 "+std::to_string(cap));
-            require(io.online(),"Отключено питание");
+            require(io.online()==expectedAC,"Источник питания изменился");
             io.od("c");
             require(io.state()==State{"manual",600,cap},"Лимит не подтверждён");
             r.phase=active;
             io.save(r);
-            if (!io.online()) release();
+            if (io.online()!=expectedAC) release();
         } catch (...) {
             release();
             throw;

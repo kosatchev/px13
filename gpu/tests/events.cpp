@@ -8,12 +8,24 @@
 
 std::atomic<bool> battery=false,conflict=false;
 std::atomic<int> selected=1;
-int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *out,void*,sd_bus_error*) {
+enum class Api { current, unknownProperty, invalidArgs, denied, unavailable };
+std::atomic<Api> api=Api::current;
+std::atomic<int> legacyReads=0;
+int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *out,void*,sd_bus_error *error) {
     if (!strcmp(name,"OnBattery")) return sd_bus_message_append(out,"b",int(battery));
     if (!strcmp(name,"ActiveProfile")) {
         const char *profilesList[]={"power-saver","balanced","performance"};
         return sd_bus_message_append(out,"s",profilesList[selected]);
     }
+    if (!strcmp(name,"Actions")) {
+        ++legacyReads;
+        if (api==Api::unavailable) return sd_bus_error_set_const(error,SD_BUS_ERROR_ACCESS_DENIED,"Denied");
+        return sd_bus_message_append(out,"as",2,"trickle_charge",conflict ? "amdgpu_dpm" : "amdgpu_panel_power");
+    }
+    if (api==Api::denied) return sd_bus_error_set_const(error,SD_BUS_ERROR_ACCESS_DENIED,"Denied");
+    if (api!=Api::current)
+        return sd_bus_error_set_const(error,api==Api::unknownProperty ? SD_BUS_ERROR_UNKNOWN_PROPERTY :
+                                      SD_BUS_ERROR_INVALID_ARGS,"No such property “ActionsInfo”");
     return sd_bus_message_append(out,"aa{sv}",1,2,"Action","s","amdgpu_dpm","Enabled","b",int(conflict));
 }
 int inhibitMock(sd_bus_message *msg,void*,sd_bus_error*) {
@@ -35,6 +47,7 @@ int main() {
         SD_BUS_VTABLE_START(0),
         SD_BUS_PROPERTY("ActiveProfile","s",property,0,0),
         SD_BUS_PROPERTY("ActionsInfo","aa{sv}",property,0,0),
+        SD_BUS_PROPERTY("Actions","as",property,0,0),
         SD_BUS_VTABLE_END
     };
     static const sd_bus_vtable up[]={
@@ -68,7 +81,76 @@ int main() {
     check(sd_bus_set_method_call_timeout(d.bus,1000000));
     check(sd_bus_negotiate_fds(d.bus,1));
     check(sd_bus_start(d.bus));
-    d.apply("save","1 1500 2000 0 0");
+    // A one-shot trial from a fresh install must not enable or save automation.
+    d.refresh();
+    CHECK(!d.settings.mains.enabled && !d.dev.writes && !d.dev.r);
+    fs::create_hard_link(statusPath,"previous-status");
+    d.refresh();
+    CHECK(fs::equivalent(statusPath,"previous-status"));
+    fs::remove(statusPath);
+    d.refresh();
+    CHECK(readText(statusPath)==readText("previous-status"));
+    CHECK(!px13::acOnline().has_value());
+    fs::create_directory("AC0");
+    for (auto v:{"","2","01","1\n0","0x"}) {
+        atomicFile("AC0/online",v);
+        CHECK(!px13::acOnline().has_value());
+    }
+    atomicFile("AC0/online","0\n");
+    CHECK(px13::acOnline()==false);
+    atomicFile("AC0/online","1\n");
+    CHECK(px13::acOnline()==true);
+    auto verifyTrial=[&](int limit) {
+        d.apply("trial",std::to_string(limit));
+        CHECK(d.timer && d.dev.s.high==limit && !d.settings.mains.enabled);
+    };
+    verifyTrial(2000);
+    const int writes=d.dev.writes;
+    d.apply("logging","on");
+    CHECK(d.timer && d.trial==2000 && px13::enabledAt(loggingPath));
+    d.apply("logging","off");
+    CHECK(d.timer && d.dev.writes==writes && !fs::exists(configFile) && !px13::enabledAt(loggingPath));
+    check(sd_event_source_set_time(d.timer,1));
+    check(sd_event_run(d.loop,1000000));
+    CHECK(!d.timer && !d.trial && !d.dev.r && d.dev.s==stock);
+    verifyTrial(1500);
+    d.dev.ac=false;
+    d.refresh();
+    CHECK(!d.timer && !d.trial && !d.dev.r && d.dev.s==stock);
+    auto rejectTrial=[&](const char *cap) {
+        int writes=d.dev.writes;
+        bool rejected=false;
+        try {d.apply("trial",cap);} catch (const std::runtime_error &) {rejected=true;}
+        CHECK(rejected && !d.timer && !d.trial && d.dev.writes==writes);
+    };
+    rejectTrial("2000");
+    d.dev.ac=true;
+    rejectTrial("2001");
+    CHECK(!d.settings.mains.enabled && !fs::exists(configFile));
+    std::cout<<"PASS default off, trial timeout, unplug, battery refusal, 50 MHz step\n";
+    CHECK(!legacyReads);
+    auto rejectSave=[&] {
+        bool rejected=false;
+        try {d.apply("save-log-on","v2 1 1500 2000 0 0 0 0 0 0 0");}
+        catch (const std::runtime_error &) {rejected=true;}
+        CHECK(!px13::enabledAt(loggingPath) && rejected && d.settings==Config{} && !fs::exists(configFile) && d.dev.s==stock);
+    };
+    api=Api::denied;
+    rejectSave();
+    CHECK(!legacyReads);
+    api=Api::unavailable;
+    rejectSave();
+    api=Api::unknownProperty;
+    CHECK(clearDpm(d.bus));
+    api=Api::invalidArgs;
+    conflict=true;
+    rejectSave();
+    conflict=false;
+    d.apply("save-log-on","v2 1 1500 2000 0 0 0 0 0 0 0");
+    CHECK(px13::enabledAt(loggingPath));
+    d.apply("logging","off");
+    CHECK(legacyReads==4 && config().mains.enabled && !config().battery.enabled);
+    api=Api::current;
     CHECK(d.dev.s.high==2000 && config()==d.settings);
     d.apply("trial","1850");
     CHECK(d.dev.s.high==1850 && d.timer);

@@ -7,6 +7,7 @@ StartLimitIntervalSec=60
 StartLimitBurst=3
 
 [Service]
+SyslogIdentifier=px13-gpu
 Type=dbus
 BusName=org.px13.GPU
 ExecStart=/usr/libexec/px13-gpud

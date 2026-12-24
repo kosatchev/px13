@@ -1,9 +1,9 @@
 {
     "KPlugin": {
         "Name": "Производительность GPU",
-        "Description": "Частота встроенной графики AMD при внешнем питании",
+        "Description": "Частота встроенной графики AMD от сети и батареи",
         "Icon": "video-display",
-        "Version": "0.1.0"
+        "Version": "0.2.4"
     },
     "X-KDE-System-Settings-Parent-Category": "px13",
     "X-KDE-Keywords": "PX13,AMD,GPU,ProArt,частота,питание,графика",

@@ -1,82 +1,91 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "JournalPanel.h"
 #include "device.h"
 #include <KCModule>
 #include <KPluginFactory>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
-#include <QFormLayout>
+#include <QGridLayout>
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTimer>
+#include <QThread>
 #include <QEvent>
-#include <QElapsedTimer>
 
 using namespace px;
-class GpuModule final : public KCModule {
+class Q_DECL_HIDDEN GpuModule final : public KCModule {
     Q_OBJECT
     Config saved,draft;
-    QCheckBox *enabled,*manual;
-    QComboBox *limits[3];
+    px13::JournalPanel *journal;
+    struct Column {
+        QCheckBox *enabled;
+        QComboBox *limits[3], *manual;
+        void read(Policy &p) const {
+            p.enabled=enabled->isChecked();
+            p.manual=manual->currentData().toInt();
+            manual->setEnabled(p.enabled);
+            for (int i=0;i<3;i++) {
+                p.caps[i]=limits[i]->currentData().toInt();
+                limits[i]->setEnabled(p.enabled && !p.manual);
+            }
+        }
+        void show(const Policy &p) const {
+            enabled->setChecked(p.enabled);
+            for (int i=0;i<3;i++) limits[i]->setCurrentIndex(limits[i]->findData(p.caps[i]));
+            manual->setCurrentIndex(manual->findData(p.manual));
+        }
+    } mains,battery;
     QSpinBox *freq;
     QSlider *slider;
     QPushButton *trial;
     QLabel *status,*note,*stats;
     QWidget *panel;
     QTimer ticker;
-    bool updating=false,busy=false;
-#ifdef PX13_LOCAL
-    QElapsedTimer clock;
-    fs::path file;
-    int preview=0;
-#else
-    Device device;
-#endif
+    bool updating=false,busy=false,trialAC=true;
+    QThread telemetry;
+    struct Reader : QObject { Device device; };
+    Reader *reader=nullptr;
+    bool reading=false;
+    unsigned generation=0;
+    struct Sample {
+        QString status,stats;
+        std::optional<bool> ac;
+    };
     void dirty() {
         if (updating) return;
-        draft.enabled=enabled->isChecked();
-        for (int i=0;i<3;i++) {
-            draft.caps[i]=limits[i]->currentData().toInt();
-            limits[i]->setEnabled(draft.enabled && !manual->isChecked());
-        }
-        draft.manual=manual->isChecked() ? freq->value() : 0;
-        manual->setEnabled(draft.enabled);
-        setNeedsSave(draft!=saved);
-        setRepresentsDefaults(draft==Config{});
+        mains.read(draft.mains);
+        battery.read(draft.battery);
+        setNeedsSave(draft!=saved || journal->dirty());
+        setRepresentsDefaults(draft==Config{} && !journal->requested());
     }
     void showConfig(Config c) {
         updating=true;
-        enabled->setChecked(c.enabled);
-        for (int i=0;i<3;i++) limits[i]->setCurrentIndex(limits[i]->findData(c.caps[i]));
-        manual->setChecked(c.manual);
-        freq->setValue(c.manual ? c.manual : 1900);
+        mains.show(c.mains);
+        battery.show(c.battery);
         updating=false;
         dirty();
     }
-    void monitor() {
-#ifndef PX13_LOCAL
-        if (!widget()->isVisible() && !ticker.isActive()) return;
-#endif
-#ifdef PX13_LOCAL
-        if (preview && clock.elapsed()>=60000) preview=0;
-        int cap=target(saved,{true,1,true},preview);
-        status->setText(QString("Имитация · Сбалансированный · %1").arg(
-            cap ? QString("%1 МГц").arg(cap) : "Авто"));
-        stats->setText(preview ? QString("Проба · осталось %1 с").arg(60-clock.elapsed()/1000)
-                               : "Локальный режим · обращения к GPU отключены");
+    void source(bool ac) {
+        trialAC=ac;
+        trial->setText(ac ? "Проба от сети на 60 с" : "Проба от батареи на 60 с");
+        trial->setEnabled(!busy);
+    }
+    static Sample sample(Device &device) {
+#ifdef PX13_TEST
+        Q_UNUSED(device);
+        return {"test",QThread::isMainThread() ? "main" : "worker",false};
 #else
-        try {status->setText(QString::fromStdString(readText("/run/px13-gpu/status")));}
-        catch (...) {status->setText("Служба PX13 GPU недоступна");}
-        trial->setEnabled(false);
+        Sample result;
+        try {result.status=QString::fromStdString(readText("/run/px13-gpu/status"));}
+        catch (...) {result.status="Служба PX13 GPU недоступна";}
         try {
             bool online=device.online();
             auto p=device.gpu();
-            trial->setEnabled(online && !busy);
+            result.ac=online;
             auto metric=[](const fs::path &path,double scale) -> QString {
                 try {return QString::number(std::stod(readText(path))/scale,'f',0);}
                 catch (...) {return "—";}
@@ -86,40 +95,70 @@ class GpuModule final : public KCModule {
                 current=metric(sensor.path()/"freq1_input",1e6);
                 temp=metric(sensor.path()/"temp1_input",1000);
             }
-            try {ceiling=QString::number(device.state().high);} catch (...) {}
-            stats->setText(QString("%1   ·   %2 / %3 МГц   ·   Загрузка %4%   ·   %5 °C")
-                .arg(online ? "От сети" : "Батарея",current,ceiling,metric(p/"gpu_busy_percent",1),temp));
-        } catch (const std::exception &e) {stats->setText(QString::fromUtf8(e.what()));}
+            try {ceiling=QString::number(Device::stateAt(p).high);} catch (...) {}
+            result.stats=QString("%1   ·   %2 / %3 МГц   ·   Загрузка %4%   ·   %5 °C")
+                .arg(online ? "От сети" : "Батарея",current,ceiling,metric(p/"gpu_busy_percent",1),temp);
+        } catch (const std::exception &e) {result.stats=QString::fromUtf8(e.what());}
+        return result;
 #endif
     }
-    void apply(bool temporary) {
+    void monitor() {
+        if (reading || !ticker.isActive()) return;
+        if (!reader) {
+            reader=new Reader;
+            reader->moveToThread(&telemetry);
+            connect(&telemetry,&QThread::finished,reader,&QObject::deleteLater);
+            telemetry.start();
+        }
+        reading=true;
+        QMetaObject::invokeMethod(reader,[this,worker=reader,id=generation] {
+            auto result=sample(worker->device);
+            QMetaObject::invokeMethod(this,[this,id,result] {
+                reading=false;
+                if (!ticker.isActive()) return;
+                if (id!=generation) {monitor();return;}
+                status->setText(result.status);
+                stats->setText(result.stats);
+                if (result.ac) source(*result.ac);
+                else trial->setEnabled(false);
+            },Qt::QueuedConnection);
+        },Qt::QueuedConnection);
+    }
+    void apply(bool temporary,bool savePage=false) {
         if (busy) return;
+        const bool logging=savePage && journal->dirty();
+        const bool loggingOnly=logging && draft==saved;
         auto pending=draft;
         const int cap=freq->value();
-#ifdef PX13_LOCAL
-        try {
-            if (temporary) {preview=cap; clock.start();}
-            else {
-                atomicFile(file,encode(pending));
-                saved=pending;
-                preview=0;
-            }
-            note->setText(temporary ? "Проба на макете" : "Сохранено внутри проекта");
-        } catch (const std::exception &e) {note->setText(QString::fromUtf8(e.what()));}
-        dirty();
-        monitor();
-#else
         auto *proc=new QProcess(QCoreApplication::instance());
         busy=true;
+        journal->freeze(true);
         panel->setEnabled(false);
         note->setText("Ожидание подтверждения прав администратора…");
-        auto finish=[this,temporary,pending](bool ok,QString error) {
+        auto finish=[this,temporary,pending,logging,loggingOnly](bool ok,QString error) {
             busy=false;
             panel->setEnabled(true);
-            if (ok && !temporary) saved=pending;
+            journal->freeze(false);
+            if (ok && !temporary && !loggingOnly) {
+                try {
+                    if (decode(readText(configFile))!=pending) {
+                        ok=false;
+                        error="Записанные параметры отличаются от выбранных. Проверьте настройки.";
+                    } else saved=pending;
+                } catch (const std::exception &e) {
+                    ok=false;
+                    error=QString("Не удалось проверить сохранение gpu.conf. %1").arg(QString::fromUtf8(e.what()));
+                }
+            }
+            if (ok && logging && !journal->confirm()) {
+                ok=false;
+                error="Не удалось подтвердить запись настройки журнала.";
+            }
             note->setText(ok ? (temporary ? "Проба запущена на 60 секунд" : "Настройки сохранены")
-                             : (error.isEmpty() ? "Изменения не подтверждены" : error));
+                             : (temporary ? "Проба не запущена. " : "Сохранение не подтверждено. ") +
+                               (error.isEmpty() ? QString("Запрос отклонён.") : error));
             dirty();
+            ++generation;
             monitor();
         };
         connect(proc,&QProcess::errorOccurred,this,[finish,proc](auto err) {
@@ -133,15 +172,27 @@ class GpuModule final : public KCModule {
                    QString::fromUtf8(proc->readAllStandardError()).trimmed().left(300));
         });
         connect(proc,&QProcess::finished,proc,&QObject::deleteLater);
-        proc->start("/usr/bin/pkexec",{"/usr/libexec/px13-gpud","--request",
-            temporary ? "trial" : "save",temporary ? QString::number(cap) : QString::fromStdString(encode(pending)).trimmed()});
+#ifdef PX13_TEST
+        const QString program=QCoreApplication::applicationFilePath();
+#else
+        const QString program="/usr/bin/pkexec";
 #endif
+        QStringList args{"/usr/libexec/px13-gpud"};
+        if (loggingOnly) args<<"--logging"<<journal->mode();
+        else if (temporary) args<<"--request"<<(trialAC ? "trial" : "trial-battery")<<QString::number(cap);
+        else {
+            if (logging) args<<"--save-with-logging"<<journal->mode();
+            else args<<"--request"<<"save";
+            args<<QString::fromStdString(encode(pending)).trimmed();
+        }
+        proc->start(program,args);
     }
 public:
+    ~GpuModule() override {
+        telemetry.quit();
+        telemetry.wait();
+    }
     GpuModule(QObject *parent,const KPluginMetaData &data) : KCModule(parent,data) {
-#ifdef PX13_LOCAL
-        file=QFileInfo(data.fileName()).dir().absoluteFilePath("gpu-local.conf").toStdString();
-#endif
         auto *outer=new QVBoxLayout(widget());
         outer->setSpacing(12);
         outer->addStretch();
@@ -159,45 +210,69 @@ public:
         font.setPointSizeF(font.pointSizeF()*1.35);
         heading->setFont(font);
         stats=label("Частота · предел · загрузка · температура");
+        stats->setObjectName("metrics");
         status=label("Ожидание данных…");
+        status->setObjectName("status");
+        note=label("");
+        note->setObjectName("result");
+        note->setMinimumHeight(note->fontMetrics().lineSpacing()*2);
         panel=new QWidget;
         auto *layout=new QVBoxLayout(panel);
         layout->setSpacing(12);
-        enabled=new QCheckBox("Управлять частотой GPU при питании от сети");
-        enabled->setObjectName("enabled");
-        layout->addWidget(enabled,0,Qt::AlignHCenter);
-        auto *form=new QFormLayout;
-        form->setFormAlignment(Qt::AlignHCenter);
         const char *names[]={"Энергосбережение","Сбалансированный","Производительность"};
-        for (int i=0;i<3;i++) {
-            auto *box=limits[i]=new QComboBox;
-            box->setObjectName(QString("profile%1").arg(i));
-            box->addItem("Авто",0);
-            for (int n=600;n<2900;n+=50) box->addItem(QString("%1 МГц").arg(n),n);
-            form->addRow(names[i],box);
-            connect(box,&QComboBox::currentIndexChanged,this,&GpuModule::dirty);
-        }
-        layout->addLayout(form);
-        manual=new QCheckBox("Один предел для всех профилей");
-        manual->setObjectName("manual");
-        layout->addWidget(manual,0,Qt::AlignHCenter);
+        auto *grid=new QGridLayout;
+        grid->setHorizontalSpacing(18);
+        grid->setVerticalSpacing(10);
+        grid->addWidget(new QLabel("Управление"),0,0);
+        for (int i=0;i<3;++i) grid->addWidget(new QLabel(names[i]),i+1,0);
+        auto *all=new QLabel("Все профили");
+        all->setToolTip("Общий предел заменяет три значения выше только в выбранной колонке");
+        grid->addWidget(all,4,0);
+        auto column=[&](Column &col,int index,QString id,QString title) {
+            col.enabled=new QCheckBox(title);
+            col.enabled->setObjectName(id+"Enabled");
+            grid->addWidget(col.enabled,0,index);
+            connect(col.enabled,&QCheckBox::toggled,this,&GpuModule::dirty);
+            auto selector=[&](int row,QString key,QString name) {
+                auto *box=new QComboBox;
+                box->setObjectName(id+key);
+                box->setAccessibleName(title+" · "+name);
+                box->addItem(row==4 ? "По профилю" : "Авто",0);
+                for (int n=600;n<2900;n+=50) box->addItem(QString("%1 МГц").arg(n),n);
+                grid->addWidget(box,row,index);
+                connect(box,&QComboBox::currentIndexChanged,this,&GpuModule::dirty);
+                return box;
+            };
+            for (int i=0;i<3;i++)
+                col.limits[i]=selector(i+1,QString("Profile%1").arg(i),names[i]);
+            col.manual=selector(4,"Manual","Все профили");
+            col.manual->setToolTip(all->toolTip());
+        };
+        column(mains,1,"mains","От сети");
+        column(battery,2,"battery","От батареи");
+        layout->addLayout(grid);
+        layout->setAlignment(grid,Qt::AlignHCenter);
         auto *row=new QHBoxLayout;
+        row->addStretch();
+        row->addWidget(new QLabel("Пробный предел"));
         slider=new QSlider(Qt::Horizontal);
         slider->setRange(12,57);
-        slider->setMinimumWidth(200);
-        slider->setAccessibleName("Верхняя граница частоты с шагом 50 МГц");
+        slider->setValue(40);
+        slider->setMinimumWidth(170);
+        slider->setAccessibleName("Временная верхняя граница с шагом 50 МГц");
         freq=new QSpinBox;
         freq->setRange(600,2850);
         freq->setSingleStep(50);
+        freq->setValue(2000);
         freq->setSuffix(" МГц");
         freq->setKeyboardTracking(false);
-        row->addStretch();
         row->addWidget(slider);
         row->addWidget(freq);
         row->addStretch();
         layout->addLayout(row);
         auto *buttons=new QHBoxLayout;
         trial=new QPushButton("Проба на 60 секунд");
+        trial->setEnabled(false);
         auto *reset=new QPushButton("Вернуть штатное управление");
         trial->setObjectName("trial");
         reset->setObjectName("reset");
@@ -207,12 +282,15 @@ public:
         buttons->addStretch();
         layout->addLayout(buttons);
         outer->addWidget(panel);
-        label("На батарее частотой управляет AMD. «Авто» снимает ограничение PX13. Проба временно использует значение ползунка.");
-        note=label("");
-        note->setMinimumHeight(note->fontMetrics().lineSpacing()*2);
+        label("«Авто» возвращает управление AMD. Проба действует только на текущем питании, даже если его колонка выключена.");
+        QString localMarker;
+#ifdef PX13_TEST
+        localMarker=QDir::current().filePath("gpu-logging");
+#endif
+        journal=new px13::JournalPanel("gpu","Производительность GPU",true,localMarker);
+        outer->addWidget(journal);
+        journal->changed=[this]{note->clear();dirty();};
         outer->addStretch();
-        connect(enabled,&QCheckBox::toggled,this,&GpuModule::dirty);
-        connect(manual,&QCheckBox::toggled,this,&GpuModule::dirty);
         connect(slider,&QSlider::valueChanged,this,[this](int n){freq->setValue(n*50);});
         connect(freq,&QSpinBox::valueChanged,this,[this](int n){
             int ticks=(n+25)/50;
@@ -223,34 +301,30 @@ public:
         connect(trial,&QPushButton::clicked,this,[this]{apply(true);});
         connect(reset,&QPushButton::clicked,this,[this]{
             auto next=saved;
-            next.enabled=false;
+            next.mains.enabled=false;
+            next.battery.enabled=false;
             showConfig(next);
             apply(false);
         });
         connect(&ticker,&QTimer::timeout,this,&GpuModule::monitor);
         widget()->installEventFilter(this);
         load();
-#ifdef PX13_LOCAL
-        monitor();
-#endif
     }
     bool eventFilter(QObject *obj,QEvent *event) override {
         if (obj==widget()) {
             if (event->type()==QEvent::Show) {ticker.start(1500); monitor();}
-            if (event->type()==QEvent::Hide) ticker.stop();
+            if (event->type()==QEvent::Hide) {ticker.stop(); ++generation; trial->setEnabled(false);}
         }
         return KCModule::eventFilter(obj,event);
     }
-    void defaults() override {if (!busy) showConfig({});}
-    void save() override {apply(false);}
+    void defaults() override {if (!busy) {journal->defaults();showConfig({});}}
+    void save() override {if (draft!=saved || journal->dirty()) apply(false,true);}
     void load() override {
         if (busy) return;
+        journal->load();
+        note->clear();
         try {
-#ifdef PX13_LOCAL
-            saved=fs::exists(file) ? decode(readText(file)) : Config{};
-#else
             saved=config();
-#endif
         } catch (const std::exception &e) {note->setText(QString::fromUtf8(e.what()));}
         showConfig(saved);
     }

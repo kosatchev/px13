@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "device.h"
+#include "../../common/LogMarker.h"
 #include <systemd/sd-bus.h>
 #include <systemd/sd-event.h>
 #include <systemd/sd-device.h>
@@ -21,8 +22,10 @@ constexpr char manager[]="org.freedesktop.login1.Manager";
 constexpr char loginPath[]="/org/freedesktop/login1";
 #ifdef PX13_TEST
 constexpr char statusPath[]="test-status";
+constexpr char loggingPath[]="test-logging";
 #else
 constexpr char statusPath[]="/run/px13-gpu/status";
+constexpr char loggingPath[]="/etc/px13/gpu-diagnostics";
 #endif
 struct Message {
     sd_bus_message *p=nullptr;
@@ -41,10 +44,15 @@ bool clearDpm(sd_bus *bus) {
     Error err;
     int rc=sd_bus_get_property(bus,profiles,ppPath,profiles,"ActionsInfo",&err.e,&m.p,"aa{sv}");
     if (rc<0) {
-        if (!sd_bus_error_has_name(&err.e,SD_BUS_ERROR_UNKNOWN_PROPERTY)) return false;
+        // Older providers on KDE neon report a missing ActionsInfo as InvalidArgs.
+        // Still require a valid legacy list. Never fall back on denied access.
+        require(sd_bus_error_has_name(&err.e,SD_BUS_ERROR_UNKNOWN_PROPERTY) ||
+                sd_bus_error_has_name(&err.e,SD_BUS_ERROR_INVALID_ARGS),
+                "Не удалось прочитать ActionsInfo службы профилей питания");
         Message legacy;
-        check(sd_bus_get_property(bus,profiles,ppPath,profiles,"Actions",nullptr,&legacy.p,"as"));
-        check(sd_bus_message_enter_container(legacy.p,'a',"s"));
+        require(sd_bus_get_property(bus,profiles,ppPath,profiles,"Actions",nullptr,&legacy.p,"as")>=0 &&
+                sd_bus_message_enter_container(legacy.p,'a',"s")>0,
+                "Не удалось прочитать Actions службы профилей питания");
         const char *action;
         while (check(sd_bus_message_read(legacy.p,"s",&action)))
             if (!strcmp(action,"amdgpu_dpm")) return false;
@@ -67,7 +75,8 @@ bool clearDpm(sd_bus *bus) {
             check(sd_bus_message_exit_container(m.p));
         }
         check(sd_bus_message_exit_container(m.p));
-        if (action.empty() || (action=="amdgpu_dpm" && enabled)) return false;
+        require(!action.empty(),"Неизвестный формат ActionsInfo службы профилей питания");
+        if (action=="amdgpu_dpm" && enabled) return false;
     }
     return true;
 }
@@ -82,6 +91,7 @@ template<class Hardware> struct Daemon {
     Config settings;
     int trial=0, inhibitor=-1;
     Input last;
+    std::string published;
     bool sleeping=false;
     ~Daemon() {
         sd_device_monitor_unref(monitor);
@@ -90,9 +100,13 @@ template<class Hardware> struct Daemon {
         sd_bus_flush_close_unref(bus);
         sd_event_unref(loop);
     }
-    void report(std::string text) noexcept {
-        std::cerr<<text<<'\n';
-        try { atomicFile(statusPath,text+"\n"); } catch (...) {}
+    void report(std::string text,bool error=false) noexcept {
+        if (error || (published!=text && px13::enabledAt(loggingPath))) std::cerr<<text<<'\n';
+        try {
+            if (published==text && fs::exists(statusPath)) return;
+            atomicFile(statusPath,text+"\n");
+            published=std::move(text);
+        } catch (...) { published.clear(); }
     }
     void cancel() {
         timer=sd_event_source_unref(timer);
@@ -102,9 +116,9 @@ template<class Hardware> struct Daemon {
         cancel();
         control.release();
     }
-    void fault(const char *text) noexcept {
-        try { stop(); report(text); }
-        catch (const std::exception &e) { report(std::string("Ошибка возврата: ")+e.what()); }
+    void fault(const char *text,bool error=true) noexcept {
+        try { stop(); report(text,error); }
+        catch (const std::exception &e) { report(std::string("Ошибка возврата: ")+e.what(),true); }
     }
     void inhibit() {
         if (inhibitor>=0) return;
@@ -116,43 +130,56 @@ template<class Hardware> struct Daemon {
         inhibitor=fcntl(fd,F_DUPFD_CLOEXEC,3);
         require(inhibitor>=0,"Ошибка блокировки сна");
     }
-    Input input() {
-        if (sleeping || !dev.online()) return {};
+    Input input(bool ac) {
         int battery=1;
         Error err;
         int result=sd_bus_get_property_trivial(bus,power,powerPath,power,"OnBattery",&err.e,'b',&battery);
         if (result<0 && err.e.message) throw std::runtime_error(err.e.message);
         check(result);
-        if (battery) return {};
+        require(ac == (battery == 0),"AC0 и UPower расходятся. Ожидание обновления питания");
         char *p=nullptr;
         check(sd_bus_get_property_string(bus,profiles,ppPath,profiles,"ActiveProfile",nullptr,&p));
         std::string name(p);
         free(p);
         int index=name=="power-saver" ? 0 : name=="balanced" ? 1 : name=="performance" ? 2 : -1;
         require(index>=0,"Профиль KDE неизвестен");
-        require(clearDpm(bus),"Конфликт amdgpu_dpm или недоступны данные профилей");
-        inhibit();
-        return {true,index,true};
+        return {ac,index,true};
     }
-    void sync(bool startTrial=false) {
-        if (!settings.enabled && !trial) { stop(); report("Управление выключено"); return; }
-        auto in=input();
-        if (!startTrial && in!=last) cancel();
-        last=in;
-        if (!in.ac) {
+    void sync(std::optional<bool> trialAC=std::nullopt) {
+        if (sleeping) {
             stop();
-            report("Без внешнего питания · штатное управление AMD");
-            require(!startTrial,"Проба доступна только от сети");
+            require(!trialAC.has_value(),"Проба недоступна при переходе в сон");
+            report("Сон · управление приостановлено");
             return;
         }
+        if (!settings.mains.enabled && !settings.battery.enabled && !trial) {
+            stop(); report("Управление выключено"); return;
+        }
+        bool ac=dev.online();
+        // A delayed authorization must never move a trial to the other source.
+        if (trialAC.has_value()) require(*trialAC==ac,"Источник питания изменился. Повторите пробу");
+        else if (ac!=last.ac) cancel();
+        std::string source=ac ? "Сеть" : "Батарея";
+        if (!settings.policy(ac).enabled && !trial) {
+            stop();
+            report(source+" · штатное управление AMD");
+            return;
+        }
+        auto in=input(ac);
+        if (!trialAC.has_value() && in!=last) cancel();
+        last=in;
         int cap=target(settings,in,trial);
-        control.set(cap);
+        if (cap) {
+            require(clearDpm(bus),"Служба профилей питания уже управляет GPU через amdgpu_dpm");
+            inhibit();
+        }
+        control.set(cap,ac);
         if (cap && !dev.load()) {
             cancel();
-            throw std::runtime_error("Внешнее питание отключено");
+            throw std::runtime_error("Источник питания изменился");
         }
         const char *labels[]={"Энергосбережение","Сбалансированный","Производительность"};
-        report(std::string(trial ? "Проба 60 с · " : "")+labels[in.profile]+" · "+
+        report(source+" · "+(trial ? "Проба 60 с · " : "")+labels[in.profile]+" · "+
                (cap ? std::to_string(cap)+" МГц" : "штатное управление"));
     }
     void refresh() noexcept {
@@ -160,19 +187,27 @@ template<class Hardware> struct Daemon {
     }
     static int timeout(sd_event_source *,uint64_t,void *ctx) {
         auto &d=*static_cast<Daemon*>(ctx);
+        if (px13::enabledAt(loggingPath)) std::cerr<<"event=trial-ended\n";
         d.cancel();
         d.refresh();
         return 0;
     }
     void apply(std::string cmd,const std::string &value) {
-        if (cmd=="trial") {
+        if (cmd=="logging") {
+            px13::diagnosticsAt(loggingPath,px13::loggingMode(value));
+            std::cerr<<"event=logging-"<<value<<'\n';
+        } else if (cmd=="save-log-on" || cmd=="save-log-off") {
+            const bool on=cmd=="save-log-on";
+            px13::saveWithLogging(loggingPath,on,[&]{apply("save",value);});
+            std::cerr<<"event=logging-"<<(on?"on":"off")<<'\n';
+        } else if (cmd=="trial" || cmd=="trial-battery") {
             int cap=std::stoi(value);
             require(valid(cap) && cap && value==std::to_string(cap),"Некорректная проба");
             cancel();
             trial=cap;
             try {
                 check(sd_event_add_time_relative(loop,&timer,CLOCK_BOOTTIME,60000000,10000,timeout,this));
-                sync(true);
+                sync(cmd=="trial");
             } catch (...) { cancel(); refresh(); throw; }
         } else {
             require(cmd=="save","Неизвестное действие");
@@ -183,6 +218,7 @@ template<class Hardware> struct Daemon {
             try {
                 sync();
                 atomicFile(configFile,encode(settings));
+                if (px13::enabledAt(loggingPath)) std::cerr<<"event=profile-saved "<<encode(settings);
             } catch (...) {
                 settings=before;
                 refresh();
@@ -202,7 +238,10 @@ template<class Hardware> struct Daemon {
         const char *cmd,*value;
         if (sd_bus_message_read(msg,"ss",&cmd,&value)<=0 || strlen(value)>64) return -EINVAL;
         try { d.apply(cmd,value); }
-        catch (const std::exception &e) { return sd_bus_error_set(error,SD_BUS_ERROR_FAILED,e.what()); }
+        catch (const std::exception &e) {
+            std::cerr<<"Запрос GPU отклонён: "<<e.what()<<'\n';
+            return sd_bus_error_set(error,SD_BUS_ERROR_FAILED,e.what());
+        }
         return sd_bus_reply_method_return(msg,"");
     }
     static int changed(sd_bus_message *msg,void *ctx,sd_bus_error *) {
@@ -224,6 +263,8 @@ template<class Hardware> struct Daemon {
             return 0;
         while (sd_bus_message_read(msg,"s",&key)>0) event|=relevant(key);
         if (!event) return 0;
+        if (px13::enabledAt(loggingPath))
+            std::cerr<<(!strcmp(iface,power)?"event=power-source":"event=power-profile")<<'\n';
         static_cast<Daemon*>(ctx)->refresh();
         return 0;
     }
@@ -245,10 +286,13 @@ template<class Hardware> struct Daemon {
         if (sd_bus_message_read(msg,"b",&going)<=0) return 0;
         d.sleeping=going;
         if (going) {
-            d.fault("Сон · управление приостановлено");
+            d.fault("Сон · управление приостановлено",false);
             if (d.inhibitor>=0) close(d.inhibitor);
             d.inhibitor=-1;
-        } else d.refresh();
+        } else {
+            if (px13::enabledAt(loggingPath)) std::cerr<<"event=resume\n";
+            d.refresh();
+        }
         return 0;
     }
     static int quit(sd_event_source *,const signalfd_siginfo *,void *ctx) {
@@ -303,10 +347,23 @@ int main(int argc,char **argv) {
     try {
         require(geteuid()==0,"Нужна авторизация администратора");
         Daemon<Device> d;
-        if (argc==4 && std::string(argv[1])=="--request") {
+        if (argc==4 || argc==3) {
+            const std::string action=argv[1];
+            std::string cmd,value;
+            if (argc==4 && action=="--request") {
+                cmd=argv[2];
+                require(cmd=="save" || cmd=="trial" || cmd=="trial-battery","Недопустимый запрос GPU");
+                value=argv[3];
+            } else if (argc==3 && action=="--logging") {
+                cmd="logging";
+                value=argv[2];
+            } else if (argc==4 && action=="--save-with-logging") {
+                cmd=px13::loggingMode(argv[2]) ? "save-log-on" : "save-log-off";
+                value=argv[3];
+            } else throw std::runtime_error("Недопустимый вызов");
             check(sd_bus_open_system(&d.bus));
             Error error;
-            int rc=sd_bus_call_method(d.bus,service,object,service,"Apply",&error.e,nullptr,"ss",argv[2],argv[3]);
+            int rc=sd_bus_call_method(d.bus,service,object,service,"Apply",&error.e,nullptr,"ss",cmd.c_str(),value.c_str());
             if (rc<0 && error.e.message) throw std::runtime_error(error.e.message);
             check(rc);
             return 0;

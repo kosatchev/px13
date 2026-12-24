@@ -5,7 +5,7 @@ struct Fake {
     std::optional<Record> r;
     void change() {
         writes++;
-        if (unplug==writes) ac=false;
+        if (unplug==writes) ac=!ac;
         if (fail==writes) throw std::runtime_error("сбой");
     }
     void mode(std::string m) {change();s.mode=m;}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "control.h"
+#include "../../common/Power.h"
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <regex>
@@ -32,19 +34,42 @@ inline void atomicFile(const fs::path &path,const std::string &text) {
 }
 inline Config decode(std::string text) {
     Config c;
-    std::istringstream input(text);
+    // The original five fields apply to AC only. Never infer battery limits.
+    bool v2=text.starts_with("v2 ");
+    std::istringstream input(v2 ? text.substr(3) : text);
+    auto number=[&] {
+        std::string token;
+        input>>token;
+        int n=0;
+        auto result=std::from_chars(token.data(),token.data()+token.size(),n);
+        require(result.ec==std::errc{} && result.ptr==token.data()+token.size() &&
+                token==std::to_string(n),"Неверный формат gpu.conf");
+        return n;
+    };
+    auto readPolicy=[&](Policy &p) {
+        int flag=number();
+        require(flag==0 || flag==1,"Неверный флаг управления GPU");
+        p.enabled=flag;
+        for (auto &v:p.caps) v=number();
+        p.manual=number();
+    };
+    readPolicy(c.mains);
+    if (v2) readPolicy(c.battery);
     std::string extra;
-    require((input>>c.enabled>>c.caps[0]>>c.caps[1]>>c.caps[2]>>c.manual) && !(input>>extra),
-            "Неверный формат gpu.conf");
+    require(!(input>>extra),"Неверный формат gpu.conf");
     c.validate();
     return c;
 }
 inline std::string encode(const Config &c) {
     c.validate();
     std::ostringstream s;
-    s<<c.enabled;
-    for (auto v:c.caps) s<<' '<<v;
-    s<<' '<<c.manual<<'\n';
+    s<<"v2";
+    for (const auto *p:{&c.mains,&c.battery}) {
+        s<<' '<<p->enabled;
+        for (auto v:p->caps) s<<' '<<v;
+        s<<' '<<p->manual;
+    }
+    s<<'\n';
     return s.str();
 }
 inline Config config() {
@@ -84,11 +109,15 @@ struct Device {
         return path;
     }
     std::string id() {return gpu().filename();}
-    bool online() const { return readText("/sys/class/power_supply/AC0/online")=="1"; }
-    State state() {
-        auto p=gpu();
+    bool online() const {
+        auto value=px13::acOnline();
+        require(value.has_value(),"Неизвестный источник питания AC0");
+        return *value;
+    }
+    static State stateAt(const fs::path &p) {
         return parseState(readText(p/"power_dpm_force_performance_level"),readText(p/"pp_od_clk_voltage"));
     }
+    State state() { return stateAt(gpu()); }
     void put(const char *file,std::string text) {
         text+='\n';
         int fd=open((gpu()/file).c_str(),O_WRONLY|O_CLOEXEC|O_NOFOLLOW);

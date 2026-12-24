@@ -1,5 +1,1 @@
-export HOME="$PWD/build/home" TMPDIR="$PWD/build/tmp" XDG_CACHE_HOME="$PWD/build/home/cache" XDG_CONFIG_HOME="$PWD/build/home/config" XDG_DATA_HOME="$PWD/build/home/share" XDG_RUNTIME_DIR="$PWD/build/tmp/run"
-mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-export SDK="$PWD/../keyboard/.sdk/usr" CXXFLAGS="--sysroot=$PWD/../keyboard/.sdk"
-export LD_LIBRARY_PATH="$SDK/lib/x86_64-linux-gnu" PATH="$SDK/bin:$PATH"
-export CXX="$SDK/bin/x86_64-linux-gnu-g++-13" LDFLAGS="-L$LD_LIBRARY_PATH -L/lib/x86_64-linux-gnu"
+source "$(dirname "${BASH_SOURCE[0]}")/../common/env.sh"
