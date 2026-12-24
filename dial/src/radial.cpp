@@ -10,6 +10,10 @@ QString label(Item item) {
     case Item::Brightness: return "Яркость";
     case Item::Tracks: return "Треки";
     case Item::Custom: return "Мои действия";
+    case Item::Vertical: return "Вверх / вниз";
+    case Item::Horizontal: return "Влево / вправо";
+    case Item::Windows: return "Окна";
+    case Item::Desktops: return "Рабочие столы";
     case Item::First: return "Основные";
     case Item::Second: return "Другие";
     case Item::Back: return "Назад";
@@ -39,6 +43,24 @@ static void icon(QPainter &p,Item item,QColor color) {
             p.drawLine(-12,y,x-3,y);p.drawLine(x+3,y,12,y);
             p.drawEllipse(QPointF(x,y),2.8,2.8);
         }
+        break;
+    case Item::Horizontal:
+    case Item::Vertical:
+        if (item==Item::Horizontal) p.rotate(90);
+        p.drawLine(0,-12,0,12);
+        for (int d:{-1,1}) {
+            p.drawLine(-6,6*d,0,12*d);
+            p.drawLine(6,6*d,0,12*d);
+        }
+        break;
+    case Item::Windows:
+        p.drawRoundedRect(QRectF(-12,-10,17,14),2,2);
+        p.drawRoundedRect(QRectF(-5,-4,17,14),2,2);
+        break;
+    case Item::Desktops:
+        p.drawRoundedRect(QRectF(-13,-10,26,17),2,2);
+        p.drawLine(0,7,0,11);
+        p.drawLine(-6,11,6,11);
         break;
     case Item::First:
     case Item::Second:

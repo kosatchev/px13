@@ -1,4 +1,8 @@
 #include "protocol.h"
+#include "portal.h"
+#include "scroll.h"
+#include "desktop.h"
+#include <memory>
 #ifndef PX13_TEST
 #include "JournalEvents.h"
 #endif
@@ -27,6 +31,8 @@ class Agent final : public QObject {
     bool reported=false;
     bool negotiated=false;
     Menu::Model menu;
+    InputPortal portal;
+    std::unique_ptr<DesktopActions> desktop;
     QProcess *overlay=nullptr;
     void hideMenu() {
         if (!overlay) return;
@@ -36,7 +42,12 @@ class Agent final : public QObject {
         child->kill();
     }
     void motion(Event e) {
-        menu.consume(settings,e); // Display only. The worker owns media output.
+        // The worker alone sends media keys. Only the agent owns the portal.
+        auto action=menu.consume(settings,e);
+        auto scroll=scrollCommand(settings,action);
+        if (scroll.steps) portal.scroll(scroll.axis,scroll.steps);
+        if (desktop && action.action>=Action::NextWindow && action.action<=Action::PreviousDesktop)
+            desktop->invoke(action);
         if (!menu.visible()) {hideMenu();return;}
         if (!overlay) {
             overlay=new QProcess(this);
@@ -69,11 +80,11 @@ class Agent final : public QObject {
         if (n==1 && packet[0]<=uint8_t(State::MenuReady)) {
             auto next=State(packet[0]);
             if (next==State::MenuReady) {
-                if (!settings.menu || negotiated) return false;
+                if (!settings.relay() || negotiated) return false;
                 negotiated=true;
                 return true;
             }
-            if (settings.menu && !negotiated && (next==State::Active || next==State::Waiting)) return false;
+            if (settings.relay() && !negotiated && (next==State::Active || next==State::Waiting)) return false;
             update(next);
             return true;
         }
@@ -84,6 +95,7 @@ class Agent final : public QObject {
         return true;
     }
     void update(State next) {
+        if (next!=State::Active && next!=State::Waiting) portal.close();
         if (next!=State::Active) {hideMenu();menu.reset();}
         if (reported && next==state) return;
         reported=true;
@@ -102,6 +114,7 @@ class Agent final : public QObject {
     }
     bool sleeping=false;
     void closeSocket() {
+        portal.close();
         hideMenu();
         menu.reset();
         negotiated=false;
@@ -164,10 +177,18 @@ public:
 public slots:
     int Status() const { return int(state); }
     int MenuStatus() const { return int(state); }
+    int InputStatus() const { return int(state) | (int(portal.status())<<8); }
+    void ToggleInput() {
+        if (portal.status()==InputPortal::Granted || portal.status()==InputPortal::Pending) portal.close();
+        else if (settings.scrolls() && state==State::Waiting && negotiated && fd>=0)
+            portal.request(InputPortal::Pointer);
+    }
     void Reload() {
         auto next=Settings::load();
         bool reopen=needsReopen(settings,next);
         settings=next;
+        if (!settings.switches() || !settings.enabled) desktop.reset();
+        else if (!desktop) desktop=std::make_unique<DesktopActions>();
 #ifndef PX13_TEST
         px13::userEvent("dial",settings.enabled ? "Профиль DialPad загружен" : "DialPad выключен");
 #endif

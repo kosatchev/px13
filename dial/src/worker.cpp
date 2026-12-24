@@ -41,7 +41,7 @@ State run(Seat::Guard &guard,libevdev *dev,Sink &sink,Settings settings) {
     auto key=[dev](int code){return libevdev_get_event_value(dev,EV_KEY,code);};
     if (key(BTN_TOUCH)) capture.frame(0,0,true,true,now());
     State state=State::Waiting;
-    if (settings.menu && !notify(State::MenuReady)) return State::Failed;
+    if (settings.relay() && !notify(State::MenuReady)) return State::Failed;
     if (!notify(state)) return State::Failed;
     auto publish=[&] {
         const State next=capture.active()?State::Active:State::Waiting;

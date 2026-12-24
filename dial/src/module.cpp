@@ -5,6 +5,9 @@
 #include <QHBoxLayout>
 #include "protocol.h"
 #include "radial.h"
+#include "portal.h"
+#include "desktop.h"
+#include <QStandardItemModel>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingReply>
@@ -186,6 +189,34 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     QComboBox *exitArea,*centerTap,*centerHold,*activation;
     QListWidget *order;
     QPushButton *up,*down;
+    QComboBox *sector;
+    QCheckBox *invertV,*invertH;
+    QSpinBox *scrollStep;
+    QPushButton *authorize;
+    QLabel *permission;
+    DesktopActions *desktop=nullptr;
+    QLabel *desktopNote;
+    void desktopOptions() {
+        auto enable=[](QComboBox *box,int index,bool available) {
+            auto *model=qobject_cast<QStandardItemModel *>(box->model());
+            if (!model || !model->item(index)) return;
+            auto *item=model->item(index);
+            item->setEnabled(available);
+            item->setToolTip(available ? QString{} : QStringLiteral("KWin не предоставляет это действие"));
+        };
+        auto supported=[this](Action a){return desktop && desktop->supports(a);};
+        for (auto action:{Action::NextWindow,Action::PreviousWindow,Action::NextDesktop,Action::PreviousDesktop})
+            for (auto binding:bindings) enable(binding.control,int(action),supported(action));
+        bool windows=supported(Action::NextWindow) && supported(Action::PreviousWindow);
+        bool desktops=supported(Action::NextDesktop) && supported(Action::PreviousDesktop);
+        enable(sector,int(Menu::Item::Windows),windows);
+        enable(sector,int(Menu::Item::Desktops),desktops);
+        const bool single=desktop && desktop->desktopCount()==1;
+        desktopNote->setText(local ? "Команды KWin отключены в локальном просмотре." :
+            !windows || !desktops ? "Недоступные команды KWin отмечены серым." :
+            "В KDE один рабочий стол. Для перехода нужен второй.");
+        desktopNote->setVisible(!windows || !desktops || single);
+    }
     QPushButton *start;
     QLabel *status;
     const bool local=qEnvironmentVariableIsSet("PX13_DIAL_CONFIG");
@@ -232,7 +263,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         if (!statusTimer.isActive()) statusTimer.start(1000);
         if (checking) return;
         auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,
-                                               saved.menu ? "MenuStatus" : "Status");
+                                               saved.extended() ? "InputStatus" : saved.menu ? "MenuStatus" : "Status");
         msg.setAutoStartService(false);
         checking=true;
         auto *call=new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg,800),this);
@@ -243,7 +274,8 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             if (showProfileStatus() || !widget()->isVisible()) return;
             using Wire::State;
             if (reply.isError()) {
-                if (saved.menu && reply.error().type()==QDBusError::UnknownMethod) {
+                authorize->setEnabled(false);
+                if (saved.relay() && reply.error().type()==QDBusError::UnknownMethod) {
                     status->setText("Запущен старый агент. Выключите DialPad, нажмите «Применить», затем включите его снова.");
                     start->hide();
                     return;
@@ -253,7 +285,21 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 start->show();
                 return;
             }
-            auto state=State(reply.value());
+            auto state=State(reply.value()&255);
+            if (saved.scrolls()) {
+                auto grant=InputPortal::Status(reply.value()>>8);
+                const bool open=grant==InputPortal::Granted || grant==InputPortal::Pending;
+                authorize->setEnabled(open || state==State::Waiting);
+                authorize->setText(open ? "Отозвать доступ" : "Разрешить ввод…");
+                switch (grant) {
+                case InputPortal::Granted: permission->setText("Доступ разрешён до завершения сеанса или блокировки.");break;
+                case InputPortal::Pending: permission->setText("Ожидание ответа системного портала.");break;
+                case InputPortal::Denied: permission->setText("Доступ отклонён. Повторите запрос вручную.");break;
+                case InputPortal::Failed: permission->setText("Портал ввода недоступен или вернул ошибку.");break;
+                default: permission->setText(state==State::Active ? "Выключите кольцо перед запросом доступа." :
+                                            "Для прокрутки разрешите управление указателем в системном диалоге.");
+                }
+            }
             start->setVisible(state!=State::Active && state!=State::Waiting);
             switch (state) {
             case State::Waiting: status->setText("Ожидание жеста · тачпад подключён"); break;
@@ -291,6 +337,9 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         s.enabled=enabled->isChecked();
         s.autoStart=autoStart->isChecked();
         s.menu=radial->isChecked();
+        s.scrollStep=scrollStep->value();
+        s.invertVertical=invertV->isChecked();
+        s.invertHorizontal=invertH->isChecked();
         s.layout.grouped=groups->isChecked();
         for (int i=0;i<order->count();++i)
             s.layout.order[i]=Menu::Item(order->item(i)->data(Qt::UserRole).toInt());
@@ -309,6 +358,13 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         centerHold->setEnabled(!s.holdForMenu());
         groups->setEnabled(s.menu);
         order->setEnabled(s.menu);
+        sector->setEnabled(s.menu);
+        if (local || !s.scrolls() || !s.enabled || s!=saved) {
+            authorize->setEnabled(false);
+            authorize->setText("Разрешить ввод…");
+            permission->setText(local ? "Предпросмотр без отправки ввода." : !s.scrolls() ?
+                "Назначьте прокрутку на вкладке «Действия» или «Меню»." : "Включите DialPad и примените настройки.");
+        }
         updateArrows();
         for (int i=0;i<order->count();++i) {
             QString prefix=s.layout.grouped ? (i<2 ? "Основные" : "Другие") : QString::number(i+1);
@@ -361,6 +417,9 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         enabled->setChecked(s.enabled);
         autoStart->setChecked(s.autoStart);
         radial->setChecked(s.menu);
+        scrollStep->setValue(s.scrollStep);
+        invertV->setChecked(s.invertVertical);
+        invertH->setChecked(s.invertHorizontal);
         groups->setChecked(s.layout.grouped);
         order->clear();
         for (auto item:s.layout.order) {
@@ -375,6 +434,10 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     }
     void updateArrows() {
         int i=order->currentRow();
+        if (i>=0) {
+            QSignalBlocker block(sector);
+            sector->setCurrentIndex(order->item(i)->data(Qt::UserRole).toInt());
+        }
         up->setEnabled(radial->isChecked() && i>0);
         down->setEnabled(radial->isChecked() && i>=0 && i+1<order->count());
     }
@@ -488,6 +551,19 @@ public:
         items->addWidget(order);
         items->addLayout(controls);
         menuPage->addRow(items);
+        sector=new QComboBox;
+        sector->setObjectName("sector");
+        for (int i=0;i<int(Menu::Item::First);++i) sector->addItem(Menu::label(Menu::Item(i)));
+        menuPage->addRow("Выбранный сектор",sector);
+        connect(sector,&QComboBox::currentIndexChanged,this,[this](int value){
+            if (filling || !order->currentItem()) return;
+            auto *item=order->currentItem();
+            for (int i=0;i<order->count();++i)
+                if (order->item(i)->data(Qt::UserRole).toInt()==value)
+                    order->item(i)->setData(Qt::UserRole,item->data(Qt::UserRole));
+            item->setData(Qt::UserRole,value);
+            refresh();
+        });
         connect(order,&QListWidget::currentRowChanged,this,[this]{updateArrows();});
         connect(up,&QPushButton::clicked,this,[this]{moveItem(-1);});
         connect(down,&QPushButton::clicked,this,[this]{moveItem(1);});
@@ -507,6 +583,9 @@ public:
             exitArea->addItem(exitAreaName(mode),int(mode));
         exitArea->setToolTip("В режиме «Выключать жестом» повторите жест включения. В остальных режимах можно выйти и тапом.");
         actions->addRow("Способ выключения",exitArea);
+        desktopNote=new QLabel;
+        desktopNote->setWordWrap(true);
+        actions->addRow(desktopNote);
         connect(exitArea,&QComboBox::currentIndexChanged,this,[this]{refresh();});
         auto *gestures = page("Чувствительность");
         auto *row=new QHBoxLayout;
@@ -530,6 +609,29 @@ public:
         exitDelay->setObjectName("exitHoldMs");
         exitDelay->setToolTip("В режиме «Выключать жестом» удержание должно длиться дольше короткого тапа (300 мс).");
         field(gestures,"Таймер бездействия",&Settings::idleSec,0,600,5," с");
+        auto *input=page("Ввод");
+        scrollStep=new QSpinBox;
+        scrollStep->setObjectName("scrollStep");
+        scrollStep->setRange(1,4);
+        input->addRow("Делений колеса за шаг",scrollStep);
+        invertV=new QCheckBox("Инвертировать вертикальную прокрутку");
+        invertH=new QCheckBox("Инвертировать горизонтальную прокрутку");
+        input->addRow(invertV);
+        input->addRow(invertH);
+        for (auto *box:{invertV,invertH}) connect(box,&QCheckBox::toggled,this,[this]{refresh();});
+        connect(scrollStep,&QSpinBox::valueChanged,this,[this]{refresh();});
+        authorize=new QPushButton("Разрешить ввод…");
+        permission=new QLabel;
+        permission->setWordWrap(true);
+        input->addRow(authorize);
+        input->addRow(permission);
+        connect(authorize,&QPushButton::clicked,this,[this] {
+            if (local || !saved.enabled || values()!=saved) return;
+            authorize->setEnabled(false);
+            auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,"ToggleInput");
+            msg.setAutoStartService(false);
+            QDBusConnection::sessionBus().asyncCall(msg);
+        });
         auto *geometry = page("Геометрия");
         field(geometry,"Центр по X",&Settings::x,200,1800,1);
         field(geometry,"Центр по Y",&Settings::y,200,1500,1);
@@ -544,6 +646,11 @@ public:
         journal=new px13::JournalPanel("dial","DialPad",false,localMarker);
         root->addWidget(journal);
         journal->changed=[this]{refresh();};
+        if (!local) {
+            desktop=new DesktopActions(this);
+            connect(desktop,&DesktopActions::changed,this,&DialModule::desktopOptions);
+        }
+        desktopOptions();
         load();
     }
     void load() override { journal->load(); saved = Settings::load(); fill(saved); }

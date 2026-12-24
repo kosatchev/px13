@@ -30,7 +30,11 @@ constexpr Choice choices[] = {
     {"none","Без действия"}, {"volume-up","Громче"}, {"volume-down","Тише"},
     {"mute","Включить / выключить звук"}, {"play","Воспроизведение / пауза"},
     {"next","Следующий трек"}, {"previous","Предыдущий трек"},
-    {"brightness-up","Экран ярче"}, {"brightness-down","Экран темнее"}
+    {"brightness-up","Экран ярче"}, {"brightness-down","Экран темнее"},
+    {"scroll-up","Прокрутить вверх"}, {"scroll-down","Прокрутить вниз"},
+    {"scroll-left","Прокрутить влево"}, {"scroll-right","Прокрутить вправо"},
+    {"window-next","Следующее окно"}, {"window-previous","Предыдущее окно"},
+    {"desktop-next","Следующий рабочий стол"}, {"desktop-previous","Предыдущий рабочий стол"}
 };
 static_assert(std::size(choices)==size_t(Action::Count));
 constexpr Choice exitAreas[] = {
@@ -71,7 +75,7 @@ bool Settings::valid() const
 {
     for (auto b : bindings)
         if (this->*b.member < Action::None || this->*b.member >= Action::Count) return false;
-    return layout.valid() && exitArea>=ExitArea::Outside && exitArea<ExitArea::Count &&
+    return scrollStep>=1 && scrollStep<=4 && layout.valid() && exitArea>=ExitArea::Outside && exitArea<ExitArea::Count &&
         step >= 5 && step <= 180 && tapMs >= 0 && tapMs <= 1000 &&
         longMs >= 100 && longMs <= 5000 && (!hasCenterHold() || longMs>tapMs) &&
         (!holdForMenu() || longMs>exitTapMaxMs) &&
@@ -93,6 +97,9 @@ Settings Settings::load()
     if (!group.hasKey("ExitHoldMs")) s.exitHoldMs=s.holdMs;
     s.swipeToActivate=group.readEntry("SwipeToActivate",false);
     s.menu=group.readEntry("RadialMenu",false);
+    s.scrollStep=qBound(1,group.readEntry("ScrollStep",1),4);
+    s.invertVertical=group.readEntry("InvertVertical",false);
+    s.invertHorizontal=group.readEntry("InvertHorizontal",false);
     s.layout.decode(group.readEntry("MenuLayout",s.layout.encode()));
     s.light=group.readEntry("Light",s.light);
     s.enabled=group.readEntry("Enabled",false);
@@ -121,6 +128,9 @@ bool Settings::save() const
     group.writeEntry("Light",light);
     group.writeEntry("SwipeToActivate",swipeToActivate);
     group.writeEntry("RadialMenu",menu);
+    group.writeEntry("ScrollStep",scrollStep);
+    group.writeEntry("InvertVertical",invertVertical);
+    group.writeEntry("InvertHorizontal",invertHorizontal);
     group.writeEntry("MenuLayout",layout.encode());
     group.writeEntry("Enabled",enabled);
     group.writeEntry("AutoStart",autoStart);
@@ -242,7 +252,9 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         return {};
     }
     const double a=std::atan2(y-s.y,x-s.x)*180/std::numbers::pi;
-    remainder += std::remainder(a-angle, 360.);
+    const double delta=std::remainder(a-angle,360.);
+    if (s.scrolls() && delta*remainder<0) remainder=0;
+    remainder += delta;
     angle = a;
     int steps = int(remainder / s.step);
     remainder -= steps*s.step;

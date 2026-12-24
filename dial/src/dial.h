@@ -1,9 +1,10 @@
 #pragma once
 #include <QString>
 #include <array>
+#include <algorithm>
 
 namespace Menu {
-enum class Item : unsigned char { Volume, Brightness, Tracks, Custom, First, Second, Back, Count };
+enum class Item : unsigned char { Volume, Brightness, Tracks, Custom, Vertical, Horizontal, Windows, Desktops, First, Second, Back, Count };
 struct Layout {
     std::array<Item,4> order{Item::Volume,Item::Brightness,Item::Tracks,Item::Custom};
     bool grouped=false;
@@ -11,21 +12,32 @@ struct Layout {
     bool valid() const {
         unsigned seen=0;
         for (auto item:order) {
-            if (item>Item::Custom) return false;
+            if (item>=Item::First || (seen & (1u<<unsigned(item)))) return false;
             seen|=1u<<unsigned(item);
         }
-        return seen==15;
+        return true;
+    }
+    bool extended() const {
+        for (auto item:order) if (item>Item::Custom) return true;
+        return false;
     }
     int encode() const {
+        if (extended()) {
+            int value=0x20000 | (grouped ? 0x10000 : 0);
+            for (int i=0;i<4;i++) value|=int(order[i])<<(4*i);
+            return value;
+        }
         int value=grouped ? 256 : 0;
         for (int i=0;i<4;i++) value|=int(order[i])<<(2*i);
         return value;
     }
     bool decode(int value) {
-        if (value<0 || value>511) return false;
+        const bool extra=value>=0x20000 && value<=0x3ffff;
+        if (!extra && (value<0 || value>511)) return false;
         Layout next;
-        next.grouped=value&256;
-        for (int i=0;i<4;i++) next.order[i]=Item((value>>(2*i))&3);
+        next.grouped=value&(extra ? 0x10000 : 256);
+        for (int i=0;i<4;i++) next.order[i]=Item((value>>((extra?4:2)*i))&(extra?15:3));
+        if (extra!=next.extended()) return false;
         if (!next.valid()) return false;
         *this=next;
         return true;
@@ -34,7 +46,9 @@ struct Layout {
 }
 
 enum class Action {
-    None, Louder, Quieter, Mute, Play, Next, Previous, Brighter, Dimmer, Count
+    None, Louder, Quieter, Mute, Play, Next, Previous, Brighter, Dimmer,
+    ScrollUp, ScrollDown, ScrollLeft, ScrollRight,
+    NextWindow, PreviousWindow, NextDesktop, PreviousDesktop, Count
 };
 QString actionName(Action action);
 
@@ -52,6 +66,30 @@ struct Settings {
     ExitArea exitArea = ExitArea::GestureOnly;
     bool menu = false;
     Menu::Layout layout;
+    int scrollStep=1;
+    bool invertVertical=false,invertHorizontal=false;
+    bool uses(Action a) const {
+        if (!menu || std::find(layout.order.begin(),layout.order.end(),Menu::Item::Custom)!=layout.order.end())
+            if (clockwise==a || counter==a) return true;
+        return (!menu && exitArea!=ExitArea::Anywhere && tap==a) || (!holdForMenu() && longTap==a);
+    }
+    bool hasItem(Menu::Item i) const {
+        return menu && std::find(layout.order.begin(),layout.order.end(),i)!=layout.order.end();
+    }
+    bool scrolls() const {
+        return hasItem(Menu::Item::Vertical) || hasItem(Menu::Item::Horizontal) ||
+               uses(Action::ScrollUp) || uses(Action::ScrollDown) || uses(Action::ScrollLeft) || uses(Action::ScrollRight);
+    }
+    bool switches() const {
+        return hasItem(Menu::Item::Windows) || hasItem(Menu::Item::Desktops) ||
+               uses(Action::NextWindow) || uses(Action::PreviousWindow) ||
+               uses(Action::NextDesktop) || uses(Action::PreviousDesktop);
+    }
+    bool extended() const {
+        return (menu && layout.extended()) || clockwise>=Action::ScrollUp || counter>=Action::ScrollUp ||
+               tap>=Action::ScrollUp || longTap>=Action::ScrollUp;
+    }
+    bool relay() const { return menu || extended(); }
     bool holdForMenu() const { return menu && exitArea==ExitArea::Anywhere; }
     bool hasCenterHold() const { return holdForMenu() || longTap!=Action::None; }
     static constexpr int exitTapMaxMs = 300;

@@ -28,7 +28,7 @@ int main(int argc, char **argv)
     parent.show();
     app.processEvents();
     auto *tabs=page->findChild<QTabWidget *>();
-    if (!tabs || tabs->count()!=5 || tabs->tabText(0)!="Включение" || tabs->tabText(2)!="Меню") return 12;
+    if (!tabs || tabs->count()!=6 || tabs->tabText(0)!="Включение" || tabs->tabText(2)!="Меню") return 12;
     if (argc == 3) {
         for (int i=0;i<tabs->count();++i) {
             tabs->setCurrentIndex(i);
@@ -38,7 +38,7 @@ int main(int argc, char **argv)
         tabs->setCurrentIndex(0);
     }
     auto boxes = page->findChildren<QSpinBox *>();
-    if (boxes.size() != 10 || module->needsSave()) return 4;
+    if (boxes.size() != 11 || module->needsSave()) return 4;
     auto *radial=page->findChild<QCheckBox *>("radialMenu");
     if (!radial || radial->isChecked()) return 44;
     radial->click();

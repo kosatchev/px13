@@ -41,6 +41,10 @@ public:
     View view() const { return list; }
     void reset() { *this=Model{}; }
     Event consume(const Settings &s,Event e) {
+        if (e.gesture==Gesture::Tap) e.action=s.tap;
+        if (e.gesture==Gesture::LongTap) e.action=s.longTap;
+        if (e.gesture==Gesture::Clockwise) e.action=s.clockwise;
+        if (e.gesture==Gesture::Counter) e.action=s.counter;
         if (!s.menu) return e;
         if (e.gesture==Gesture::MenuTimeout) {open=false;return {};}
         if (!input(e.gesture)) return e;
@@ -70,6 +74,10 @@ public:
         case Item::Volume: e.action=right ? Action::Louder : Action::Quieter; break;
         case Item::Brightness: e.action=right ? Action::Brighter : Action::Dimmer; break;
         case Item::Tracks: e.action=right ? Action::Next : Action::Previous; break;
+        case Item::Vertical: e.action=right ? Action::ScrollDown : Action::ScrollUp; break;
+        case Item::Horizontal: e.action=right ? Action::ScrollRight : Action::ScrollLeft; break;
+        case Item::Windows: e.action=right ? Action::NextWindow : Action::PreviousWindow; break;
+        case Item::Desktops: e.action=right ? Action::NextDesktop : Action::PreviousDesktop; break;
         case Item::Custom: e.action=right ? s.clockwise : s.counter; break;
         default: return {};
         }

@@ -82,7 +82,7 @@ public:
             grabbed=true;
         }
         if (grabbed && !dial.active()) return stop();
-        if (settings.menu && Menu::input(event.gesture)) {
+        if (settings.relay() && Menu::input(event.gesture)) {
             if (!relay || !relay(event)) return false;
             event=menu.consume(settings,event);
             if (menu.visible()) menuDeadline=ms+Menu::timeoutMs;
