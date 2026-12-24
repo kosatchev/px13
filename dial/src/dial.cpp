@@ -1,4 +1,4 @@
-#include "dial.h"
+#include "profiles.h"
 #include <KConfig>
 #include <KConfigGroup>
 #include <QDir>
@@ -76,6 +76,7 @@ bool Settings::valid() const
 {
     for (auto b : bindings)
         if (this->*b.member < Action::None || this->*b.member >= Action::Count) return false;
+    if (!apps.isEmpty() && !Profiles::valid(*this)) return false;
     return scrollStep>=1 && scrollStep<=4 && layout.valid() && exitArea>=ExitArea::Outside && exitArea<ExitArea::Count &&
         step >= 5 && step <= 180 && tapMs >= 0 && tapMs <= 1000 &&
         longMs >= 100 && longMs <= 5000 && (!hasCenterHold() || longMs>tapMs) &&
@@ -115,6 +116,7 @@ Settings Settings::load()
         for (int i=0;i<int(Action::Count);++i)
             if (id==QLatin1String(choices[i].id)) s.*b.member=Action(i);
     }
+    Profiles::loadApps(s,group.readEntry("ApplicationsV1",QByteArray{}));
     return s.valid() ? s : Settings{};
 }
 
@@ -127,6 +129,8 @@ bool Settings::save() const
         group.writeEntry(f.name, this->*f.member);
     for (auto b : bindings)
         group.writeEntry(b.name,QString::fromLatin1(choices[int(this->*b.member)].id));
+    if (apps.isEmpty()) group.deleteEntry("ApplicationsV1");
+    else group.writeEntry("ApplicationsV1",Profiles::saveApps(*this));
     group.writeEntry("Light",light);
     group.writeEntry("SwipeToActivate",swipeToActivate);
     group.writeEntry("RadialMenu",menu);

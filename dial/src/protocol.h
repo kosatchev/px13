@@ -14,41 +14,42 @@ constexpr char service[]="org.px13.DialPad";
 enum class State : uint8_t {
     Waiting, Active, Missing, Busy, LightFailed, KeysFailed, DeviceError,
     Inactive, Invalid, Failed, Sleeping, Locked, SeatError, BusError, LockError, GuardError, PrivilegeError,
-    MenuReady
+    MenuReady, ProfileApplied
 };
 // Local, fixed-size messages. No paths, raw input, HID data or arbitrary key codes.
 using Profile=std::array<int32_t,19>;
 inline size_t bytes(const Profile &p) { return (p[0]>=4 ? 19 : 18)*sizeof(int32_t); }
 inline Profile encode(const Settings &s) {
-    return {s.extended() ? 5 : s.menu ? 4 : 3,s.step,s.tapMs,s.holdMs,s.idleSec,s.x,s.y,s.diameter,s.center,s.longMs,
+    return {s.perApp ? 6 : s.extended() ? 5 : s.menu ? 4 : 3,s.step,s.tapMs,s.holdMs,s.idleSec,s.x,s.y,s.diameter,s.center,s.longMs,
             int(s.clockwise),int(s.counter),int(s.tap),int(s.longTap),int(s.light),int(s.exitArea),
-            int(s.swipeToActivate),s.exitHoldMs,s.menu ? s.layout.encode() : s.extended() ? -1 : 0};
+            int(s.swipeToActivate)|(int(s.perApp)<<1),s.exitHoldMs,s.menu ? s.layout.encode() : (s.extended() || s.perApp) ? -1 : 0};
 }
 inline std::optional<Settings> decode(const Profile &p,size_t bytes) {
     // Sessions started before a package upgrade still send 15 or 16 words.
     if (!(p[0]==1 && bytes==15*sizeof(int32_t)) &&
         !(p[0]==2 && bytes==16*sizeof(int32_t)) &&
         !(p[0]==3 && bytes==18*sizeof(int32_t)) &&
-        !((p[0]==4 || p[0]==5) && bytes==sizeof(Profile))) return {};
+        !((p[0]>=4 && p[0]<=6) && bytes==sizeof(Profile))) return {};
     if (p[14]!=0 && p[14]!=1) return {};
     Settings s;
     // Version 1 had no exit mode field and always exited on an outside touch.
     s.exitArea=p[0]>=2 ? ExitArea(p[15]) : ExitArea::Outside;
-    if (p[0]>=3 && p[16]!=0 && p[16]!=1) return {};
-    s.menu=p[0]==4 || (p[0]==5 && p[18]!=-1);
+    if (p[0]>=3 && (p[16]<0 || p[16]>3 || bool(p[16]&2)!=(p[0]==6))) return {};
+    s.perApp=p[0]==6;
+    s.menu=p[0]==4 || (p[0]>=5 && p[18]!=-1);
     if (s.menu && !s.layout.decode(p[18])) return {};
-    s.swipeToActivate=p[0]>=3 && p[16];
+    s.swipeToActivate=p[0]>=3 && (p[16]&1);
     s.exitHoldMs=p[0]>=3 ? p[17] : p[3];
     s.step=p[1]; s.tapMs=p[2]; s.holdMs=p[3]; s.idleSec=p[4];
     s.x=p[5]; s.y=p[6]; s.diameter=p[7]; s.center=p[8]; s.longMs=p[9];
     s.clockwise=Action(p[10]); s.counter=Action(p[11]);
     s.tap=Action(p[12]); s.longTap=Action(p[13]); s.light=p[14];
-    if (!s.valid() || s.extended()!=(p[0]==5)) return {};
+    if (!s.valid() || (p[0]<6 && s.extended()!=(p[0]==5))) return {};
     return s;
 }
 inline std::optional<Settings> decode(const Profile &p) { return decode(p,bytes(p)); }
 
-// Only v4 and v5 get a MenuReady acknowledgement and gesture packets. Direction
+// Only v4 and later get a MenuReady acknowledgement and gesture packets. Direction
 // is part of the gesture type. No coordinates, actions or key codes cross back.
 using Motion=std::array<uint8_t,3>;
 inline Motion motion(Event e) { return {4,uint8_t(e.gesture),uint8_t(e.count)}; }

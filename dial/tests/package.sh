@@ -4,6 +4,7 @@ root=$1
 tmp=$(mktemp -d "$TMPDIR/dial-package.XXXXXX")
 cd "$tmp"
 for file in "$root"/usr/libexec/px13-dial-{session,worker,menu}; do test -x "$file"; done
+grep -Fq 'workspace.windowActivated.connect' "$root/usr/share/px13-dial/active.js"
 grep -Fxq 'Exec=/usr/libexec/px13-dial-session --login' "$root/etc/xdg/autostart/px13-dial.desktop"
 grep -Fxq 'ExecStart=!/usr/libexec/px13-dial-worker' "$root/usr/lib/systemd/system/px13-dial@.service"
 grep -Fxq 'ListenSequentialPacket=/run/px13-dial.sock' "$root/usr/lib/systemd/system/px13-dial.socket"

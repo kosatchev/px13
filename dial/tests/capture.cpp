@@ -22,6 +22,27 @@ static void activate(Capture<Device> &c,qint64 ms=0) {
 int main() {
     Settings s;
     {
+        Settings next;
+        next.perApp=true;
+        auto wire=Wire::encode(next);
+        CHECK(wire[0]==6 && Wire::decode(wire)==next);
+        wire[16]=0;
+        CHECK(!Wire::decode(wire));
+        Device dev;
+        Capture pad(dev,next,[](Event){return true;});
+        activate(pad);
+        CHECK(pad.frame(s.x,s.y,true,false,1200));
+        next.tap=Action::Play;
+        pad.changeProfile(next);
+        CHECK(pad.frame(0,0,false,false,1250) && dev.keys.empty() && pad.active());
+        CHECK(pad.frame(s.x,s.y,true,false,1300) && pad.frame(0,0,false,false,1350));
+        CHECK(dev.keys.size()==1 && dev.keys.front()==KEY_PLAYPAUSE && dev.grabs.size()==1);
+        CHECK(pad.frame(s.x+300,s.y,true,false,1400));
+        pad.changeProfile(next);
+        CHECK(pad.frame(s.x,s.y+300,true,false,1450) && pad.frame(0,0,false,false,1500));
+        CHECK(dev.keys.size()==1 && pad.active());
+    }
+    {
         Settings m;
         m.menu=true;
         auto p=Wire::encode(m);

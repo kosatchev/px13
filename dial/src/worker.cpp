@@ -72,8 +72,13 @@ State run(Seat::Guard &guard,libevdev *dev,Sink &sink,Settings settings) {
         }
         if (fds[0].revents&POLLIN) {
             auto next=profile();
-            if (!next || needsReopen(settings,*next)) {result=State::Invalid;break;}
-            if (!capture.configure(*next)) break;
+            if (next && settings.perApp && next->perApp && next->light==settings.light) {
+                capture.changeProfile(*next);
+                if (!notify(State::ProfileApplied)) break;
+            } else {
+                if (!next || needsReopen(settings,*next)) {result=State::Invalid;break;}
+                if (!capture.configure(*next)) break;
+            }
             settings=*next;
         }
         bool ok=true;

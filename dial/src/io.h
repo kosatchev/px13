@@ -41,7 +41,7 @@ struct Sink {
         bool needed=false;
         for (int i=1;i<int(Action::Count);++i) {
             auto a=Action(i);
-            if (!s.menu && a!=s.clockwise && a!=s.counter && a!=s.tap && a!=s.longTap) continue;
+            if (!s.perApp && !s.menu && a!=s.clockwise && a!=s.counter && a!=s.tap && a!=s.longTap) continue;
             if (!mediaKey(a)) continue;
             needed=true;
             if (libevdev_enable_event_code(media.get(),EV_KEY,mediaKey(a),nullptr)<0) return false;

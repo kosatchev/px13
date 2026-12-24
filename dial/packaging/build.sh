@@ -21,6 +21,7 @@ install -m 0644 build/local/plugins/plasma/kcms/systemsettings_qwidgets/kcm_px13
 install -m 0644 packaging/px13-dial{.socket,@.service} "$root/usr/lib/systemd/system/"
 install -m 0644 packaging/px13-dial.desktop "$root/etc/xdg/autostart/"
 install -m 0644 ../common/settings-px13.desktop "$root/usr/share/px13-dial/"
+install -m 0644 src/active.js "$root/usr/share/px13-dial/"
 install -m 0644 TESTING.md "$root/usr/share/doc/px13-dial/"
 install -m 0644 ../driver/upstream/GPL-2.0 "$root/usr/share/doc/px13-dial/copyright"
 version=$(sed -n 's/^Version: //p' packaging/control)

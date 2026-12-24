@@ -1,4 +1,5 @@
 #include "output.h"
+#include "profiles.h"
 #include <QFile>
 #include <vector>
 #include "dial.h"
@@ -13,6 +14,37 @@ int main(int argc, char **argv)
     qputenv("PX13_DIAL_CONFIG", tmp.filePath("dialrc").toUtf8());
     Settings s;
     CHECK(Settings::load() == s && s.exitArea==ExitArea::GestureOnly);
+    {
+        Settings base;
+        auto browser=Profile::from(base);
+        browser.actions[0]=Action::ScrollDown;
+        browser.actions[1]=Action::ScrollUp;
+        base.apps.insert(Profiles::normalize("Firefox.desktop"),browser);
+        auto editor=Profile::from(base);
+        editor.actions[0]=editor.actions[1]=Action::Shortcut;
+        editor.shortcuts[0]=int(Qt::CTRL)|Qt::Key_Equal;
+        editor.shortcuts[1]=int(Qt::CTRL)|Qt::Key_Minus;
+        base.apps.insert("org.kde.kate",editor);
+        CHECK(base.save() && Settings::load()==base);
+        CHECK(base.requiredDevices()==3 && base.forApp("firefox").scrolls());
+        CHECK(base.forApp("org.kde.kate").shortcuts==editor.shortcuts);
+        CHECK(base.forApp("elsewhere")==Settings{});
+        Settings imported;
+        imported.step=25;
+        imported.enabled=true;
+        auto data=Profiles::serialize(base);
+        CHECK(Profiles::parse(imported,data) && imported.apps==base.apps && imported.step==25 && imported.enabled);
+        auto snapshot=imported;
+        for (auto bad:{QByteArray("{"),QByteArray(65537,' '),QByteArray(data).replace("firefox","../bad"),
+                       QByteArray(data).replace("firefox","px13-dial-menu"),
+                       QByteArray(data).replace("\"version\": 1","\"version\": 2"),
+                       QByteArray(data).replace("\"version\": 1","\"enabled\": true, \"version\": 1"),
+                       QByteArray(data).replace(QString::number(editor.shortcuts[0]).toLatin1(),"0"),
+                       QByteArray(data).replace("17,","999,")})
+            CHECK(!Profiles::parse(imported,bad) && imported==snapshot);
+        for (int i=0;i<Profiles::limit;i++) base.apps.insert(QString::number(i),browser);
+        CHECK(!base.valid() && Profiles::serialize(base).isEmpty());
+    }
     s.step = 30;
     CHECK(s.save() && Settings::load() == s);
     auto bad = s;

@@ -42,6 +42,11 @@ public:
         menu.reset();
         return output.stop() && ok;
     }
+    void changeProfile(const Settings &next) {
+        menu.reset();
+        settings=next;
+        dial.changeProfile(next);
+    }
     bool configure(Settings s) {
         settings=s;
         if (down) {

@@ -21,7 +21,7 @@ endif()
 find_path(EVDEV_INCLUDE libevdev/libevdev.h PATH_SUFFIXES libevdev-1.0 REQUIRED)
 find_library(EVDEV_LIB evdev REQUIRED)
 
-add_library(dial STATIC src/dial.cpp)
+add_library(dial STATIC src/dial.cpp src/profiles.cpp)
 set_target_properties(dial PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(dial PUBLIC src)
 target_link_libraries(dial PUBLIC Qt6::Core KF6::ConfigCore)
@@ -62,7 +62,7 @@ add_executable(session-test tests/session.cpp)
 target_link_libraries(session-test PRIVATE dial Qt6::DBus)
 add_test(NAME session COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/session.sh"
          $<TARGET_FILE:session-test> $<TARGET_FILE:session-fixture> "${CMAKE_BINARY_DIR}")
-set_tests_properties(session PROPERTIES TIMEOUT 12)
+set_tests_properties(session PROPERTIES TIMEOUT 12 ENVIRONMENT "PX13_TEST_PROFILES=1")
 
 add_executable(guard-test tests/guard.cpp)
 target_include_directories(guard-test PRIVATE "${PX13_SYSTEMD_INCLUDE}")

@@ -1,6 +1,7 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QKeySequenceEdit>
 #include <QListWidget>
 #include <QPushButton>
@@ -29,7 +30,7 @@ int main(int argc, char **argv)
     parent.show();
     app.processEvents();
     auto *tabs=page->findChild<QTabWidget *>();
-    if (!tabs || tabs->count()!=6 || tabs->tabText(0)!="Включение" || tabs->tabText(2)!="Меню") return 12;
+    if (!tabs || tabs->count()!=7 || tabs->tabText(0)!="Включение" || tabs->tabText(2)!="Меню") return 12;
     if (argc == 3) {
         for (int i=0;i<tabs->count();++i) {
             tabs->setCurrentIndex(i);
@@ -189,4 +190,20 @@ int main(int argc, char **argv)
         app.processEvents();
         if (!page->grab().save(QString::fromLocal8Bit(argv[2]).arg("keys"))) return 61;
     }
+    module->defaults();
+    auto *profile=page->findChild<QComboBox *>("profile");
+    auto *action=page->findChild<QComboBox *>("clockwise");
+    page->findChild<QLineEdit *>("appId")->setText("Firefox.desktop");
+    page->findChild<QPushButton *>("addProfile")->click();
+    if (profile->currentText()!="firefox" || !module->needsSave()) return 62;
+    action->setCurrentText("Прокрутить вниз");
+    profile->setCurrentIndex(0);
+    if (action->currentText()!="Громче") return 63;
+    module->save();
+    module->load();
+    profile->setCurrentIndex(1);
+    if (action->currentText()!="Прокрутить вниз" || module->needsSave()) return 64;
+    page->findChild<QPushButton *>("removeProfile")->click();
+    module->save();
+    if (profile->count()!=1 || module->needsSave()) return 65;
 }

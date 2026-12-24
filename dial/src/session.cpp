@@ -1,4 +1,7 @@
 #include "protocol.h"
+#include "focus.h"
+#include "profiles.h"
+#include <QDBusContext>
 #include "portal.h"
 #include "scroll.h"
 #include "desktop.h"
@@ -20,10 +23,26 @@
 
 using Wire::State;
 
-class Agent final : public QObject {
+class Agent final : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface","org.px13.DialPad")
-    Settings settings;
+    Settings base,settings;
+    std::unique_ptr<Focus> focus;
+    QString profileId;
+    bool focusReady=false;
+    int pendingProfiles=0;
+    void changeWindow(const QString &id) {
+        if (id=="px13-dial-menu") return;
+        // Never keep an unknown application's identifier. A change of focus
+        // cancels the gesture even between two windows of the same app.
+        profileId=base.apps.contains(id) ? id : QString{};
+        settings=base.forApp(profileId);
+        settings.perApp=!base.apps.isEmpty();
+        hideMenu();
+        menu.reset();
+        if (fd<0) return;
+        if (++pendingProfiles>64 || !sendProfile()) reconnect(300);
+    }
     int fd=-1;
     QSocketNotifier *watch=nullptr;
     QTimer retry;
@@ -78,8 +97,13 @@ class Agent final : public QObject {
     bool receive() {
         Wire::Motion packet{};
         auto n=recv(fd,packet.data(),packet.size(),MSG_TRUNC);
-        if (n==1 && packet[0]<=uint8_t(State::MenuReady)) {
+        if (n==1 && packet[0]<=uint8_t(State::ProfileApplied)) {
             auto next=State(packet[0]);
+            if (next==State::ProfileApplied) {
+                if (!negotiated || !pendingProfiles) return false;
+                --pendingProfiles;
+                return true;
+            }
             if (next==State::MenuReady) {
                 if (!settings.relay() || negotiated) return false;
                 negotiated=true;
@@ -92,7 +116,7 @@ class Agent final : public QObject {
         if (n!=ssize_t(packet.size()) || !negotiated || state!=State::Active) return false;
         auto event=Wire::readMotion(packet);
         if (!event) return false;
-        motion(*event);
+        if (!pendingProfiles) motion(*event);
         return true;
     }
     void update(State next) {
@@ -119,6 +143,7 @@ class Agent final : public QObject {
         hideMenu();
         menu.reset();
         negotiated=false;
+        pendingProfiles=0;
         if (watch) {
             watch->setEnabled(false);
             watch->deleteLater();
@@ -179,16 +204,28 @@ public slots:
     int Status() const { return int(state); }
     int MenuStatus() const { return int(state); }
     int InputStatus() const { return int(state) | (int(portal.status())<<8); }
+    int ProfileStatus() const { return InputStatus() | (int(focusReady)<<16); }
     void ToggleInput() {
         if (portal.status()==InputPortal::Granted || portal.status()==InputPortal::Pending) portal.close();
-        else if (settings.inputDevices() && state==State::Waiting && negotiated && fd>=0)
-            portal.request(settings.inputDevices());
+        else if (base.requiredDevices() && state==State::Waiting && negotiated && fd>=0)
+            portal.request(base.requiredDevices());
+    }
+    void AppChanged(const QString &id) {
+        if (focus && calledFromDBus() && focus->accepts(message().service())) {
+            focusReady=true;
+            changeWindow(id.size()<=136 ? Profiles::normalize(id) : QString{});
+        }
     }
     void Reload() {
-        auto next=Settings::load();
+        base=Settings::load();
+        const bool watchApps=base.enabled && !base.apps.isEmpty();
+        if (!watchApps) {focus.reset();profileId.clear();focusReady=false;}
+        else if (!focus) focus=std::make_unique<Focus>([this]{focusReady=false;changeWindow({});});
+        auto next=base.forApp(profileId);
+        next.perApp=watchApps;
         bool reopen=needsReopen(settings,next);
         settings=next;
-        if (!settings.switches() || !settings.enabled) desktop.reset();
+        if (!base.requiresDesktop() || !settings.enabled) desktop.reset();
         else if (!desktop) desktop=std::make_unique<DesktopActions>();
 #ifndef PX13_TEST
         px13::userEvent("dial",settings.enabled ? "Профиль DialPad загружен" : "DialPad выключен");

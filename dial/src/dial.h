@@ -1,5 +1,6 @@
 #pragma once
 #include <QString>
+#include <QMap>
 #include <array>
 #include <algorithm>
 
@@ -56,7 +57,22 @@ QString actionName(Action action);
 enum class ExitArea { Outside=0, Corner=1, Anywhere=2, GestureOnly=3, Count };
 QString exitAreaName(ExitArea area);
 
+struct Settings;
+struct Profile {
+    std::array<Action,4> actions;
+    std::array<int,4> shortcuts;
+    bool menu;
+    bool operator==(const Profile &) const = default;
+    static Profile from(const Settings &);
+    void apply(Settings &) const;
+    bool valid() const;
+};
 struct Settings {
+    QMap<QString,Profile> apps;
+    bool perApp=false; // Effective runtime configuration only.
+    Settings forApp(const QString &id) const;
+    uint requiredDevices() const;
+    bool requiresDesktop() const;
     int step = 45, tapMs = 20, holdMs = 1000, idleSec = 30;
     int x = 524, y = 492, diameter = 905, center = 358;
     int longMs = 600, exitHoldMs = 1000;
@@ -91,7 +107,7 @@ struct Settings {
         return (menu && layout.extended()) || clockwise>=Action::ScrollUp || counter>=Action::ScrollUp ||
                tap>=Action::ScrollUp || longTap>=Action::ScrollUp;
     }
-    bool relay() const { return menu || extended(); }
+    bool relay() const { return perApp || menu || extended(); }
     bool holdForMenu() const { return menu && exitArea==ExitArea::Anywhere; }
     bool hasCenterHold() const { return holdForMenu() || longTap!=Action::None; }
     static constexpr int exitTapMaxMs = 300;
@@ -145,6 +161,10 @@ public:
         return on;
     }
     double holdProgress(qint64 ms) const;
+    void changeProfile(const Settings &next) {
+        s=next;
+        if (phase!=Up) cancelTouch();
+    }
     void cancelTouch() { phase = Ignore; }
 private:
     Settings s;

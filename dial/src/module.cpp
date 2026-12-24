@@ -4,6 +4,10 @@
 #include <QSlider>
 #include <QHBoxLayout>
 #include "protocol.h"
+#include "profiles.h"
+#include <QFileDialog>
+#include <QLineEdit>
+#include <QSaveFile>
 #include "radial.h"
 #include "portal.h"
 #include "desktop.h"
@@ -180,6 +184,12 @@ public:
 class Q_DECL_HIDDEN DialModule final : public KCModule {
     Q_OBJECT
     Settings saved;
+    Profile common{};
+    QMap<QString,Profile> apps;
+    QString currentId;
+    QComboBox *profile;
+    QPushButton *removeApp;
+    QLabel *focusStatus;
     px13::JournalPanel *journal=nullptr;
     struct Field { int Settings::*member; QSpinBox *control; };
     struct Binding {
@@ -314,7 +324,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         if (!statusTimer.isActive()) statusTimer.start(1000);
         if (checking) return;
         auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,
-                                               saved.extended() ? "InputStatus" : saved.menu ? "MenuStatus" : "Status");
+                                               !saved.apps.isEmpty() ? "ProfileStatus" : saved.extended() ? "InputStatus" : saved.menu ? "MenuStatus" : "Status");
         msg.setAutoStartService(false);
         checking=true;
         auto *call=new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg,800),this);
@@ -326,7 +336,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             using Wire::State;
             if (reply.isError()) {
                 authorize->setEnabled(false);
-                if (saved.relay() && reply.error().type()==QDBusError::UnknownMethod) {
+                if ((saved.relay() || !saved.apps.isEmpty()) && reply.error().type()==QDBusError::UnknownMethod) {
                     status->setText("Запущен старый агент. Выключите DialPad, нажмите «Применить», затем включите его снова.");
                     start->hide();
                     return;
@@ -337,8 +347,11 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 return;
             }
             auto state=State(reply.value()&255);
-            if (saved.inputDevices()) {
-                auto grant=InputPortal::Status(reply.value()>>8);
+            if (!saved.apps.isEmpty())
+                focusStatus->setText(reply.value()&65536 ? "KWin передаёт смену окон." :
+                                     "Нет данных от KWin. Действует общий профиль.");
+            if (saved.requiredDevices()) {
+                auto grant=InputPortal::Status((reply.value()>>8)&255);
                 const bool open=grant==InputPortal::Granted || grant==InputPortal::Pending;
                 authorize->setEnabled(open || state==State::Waiting);
                 authorize->setText(open ? "Отозвать доступ" : "Разрешить ввод…");
@@ -348,8 +361,8 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 case InputPortal::Denied: permission->setText("Доступ отклонён. Повторите запрос вручную.");break;
                 case InputPortal::Failed: permission->setText("Портал ввода недоступен или вернул ошибку.");break;
                 default: permission->setText(state==State::Active ? "Выключите кольцо перед запросом доступа." :
-                        saved.inputDevices()==3 ? "Портал запросит управление указателем и клавиатурой." :
-                        saved.inputDevices()==1 ? "Портал запросит управление клавиатурой." :
+                        saved.requiredDevices()==3 ? "Портал запросит управление указателем и клавиатурой." :
+                        saved.requiredDevices()==1 ? "Портал запросит управление клавиатурой." :
                         "Портал запросит управление указателем.");
                 }
             }
@@ -403,14 +416,21 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             s.layout.order[i]=Menu::Item(order->item(i)->data(Qt::UserRole).toInt());
         s.exitArea=ExitArea(exitArea->currentData().toInt());
         s.swipeToActivate=activation->currentIndex()==1;
+        s.apps=apps;
+        if (!currentId.isEmpty()) {
+            s.apps[currentId]=Profile::from(s);
+            common.apply(s);
+        }
         return s;
     }
     void refresh() {
         if (filling) return;
-        auto s = values();
-        bool valid = s.valid();
-        setNeedsSave(s != saved || (journal && journal->dirty()));
-        setRepresentsDefaults(s == Settings{} && (!journal || !journal->requested()));
+        const auto all=values();
+        auto s=all.forApp(currentId);
+        bool valid=all.valid();
+        if (all!=saved || !all.enabled || all.apps.isEmpty()) focusStatus->clear();
+        setNeedsSave(all != saved || (journal && journal->dirty()));
+        setRepresentsDefaults(all == Settings{} && (!journal || !journal->requested()));
         duration->setEnabled(s.hasCenterHold());
         centerTap->setEnabled(!s.menu && s.exitArea!=ExitArea::Anywhere);
         centerHold->setEnabled(!s.holdForMenu());
@@ -418,10 +438,10 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         groups->setEnabled(s.menu);
         order->setEnabled(s.menu);
         sector->setEnabled(s.menu);
-        if (local || !s.inputDevices() || !s.enabled || s!=saved) {
+        if (local || !all.requiredDevices() || !s.enabled || all!=saved) {
             authorize->setEnabled(false);
             authorize->setText("Разрешить ввод…");
-            permission->setText(local ? "Предпросмотр без отправки ввода." : !s.inputDevices() ?
+            permission->setText(local ? "Предпросмотр без отправки ввода." : !all.requiredDevices() ?
                 "Сначала назначьте прокрутку или сочетание клавиш." : "Включите DialPad и примените настройки.");
         }
         updateArrows();
@@ -458,7 +478,8 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             }
         }
         if (!valid) {
-            if (s.holdForMenu() && s.longMs<=Settings::exitTapMaxMs)
+            if (s.valid()) message="Проверьте сочетания и длительность удержания в остальных профилях.";
+            else if (s.holdForMenu() && s.longMs<=Settings::exitTapMaxMs)
                 message="Для меню с выходом тапом задайте удержание центра дольше 300 мс на вкладке «Чувствительность».";
             else if (s.hasCenterHold() && s.longMs<=s.tapMs)
                 message="Удержание центра должно быть длиннее минимального касания.";
@@ -470,8 +491,17 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         preview->setEnabled(valid);
         preview->reset(valid ? s : Settings{});
     }
-    void fill(Settings s) {
+    void fill(Settings s,QString id={}) {
         filling = true;
+        common=Profile::from(s);
+        apps=s.apps;
+        currentId=id;
+        profile->clear();
+        profile->addItem("Общий",QString{});
+        for (auto i=apps.cbegin();i!=apps.cend();++i) profile->addItem(i.key(),i.key());
+        profile->setCurrentIndex(profile->findData(id));
+        removeApp->setEnabled(!id.isEmpty());
+        s=s.forApp(id);
         for (auto f : fields) f.control->setValue(s.*f.member);
         for (int i=0;i<bindings.size();++i) {
             const auto &b=bindings[i];
@@ -496,6 +526,51 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         activation->setCurrentIndex(s.swipeToActivate ? 1 : 0);
         filling = false;
         refresh();
+    }
+    void transfer(bool importing) {
+        auto s=values();
+        const QString filter="Профили DialPad (*.json)";
+        if (!importing) {
+            const auto data=Profiles::serialize(s);
+            if (data.isEmpty()) {
+                QMessageBox::warning(widget(),"DialPad","Сначала проверьте настройки и сочетания всех профилей.");
+                return;
+            }
+            const auto path=QFileDialog::getSaveFileName(widget(),"Экспорт профилей","dialpad.json",filter);
+            if (path.isEmpty()) return;
+            QSaveFile out(path);
+            if (!out.open(QIODevice::WriteOnly) || !out.setPermissions(QFile::ReadOwner|QFile::WriteOwner) ||
+                out.write(data)!=data.size() || !out.commit())
+                QMessageBox::warning(widget(),"DialPad","Не удалось записать файл профилей.");
+            return;
+        }
+        const auto path=QFileDialog::getOpenFileName(widget(),"Импорт профилей",{},filter);
+        if (path.isEmpty()) return;
+        QFile in(path);
+        if (!QFileInfo(path).isFile() || !in.open(QIODevice::ReadOnly) ||
+            !Profiles::parse(s,in.read(Profiles::maxBytes+1)) || in.error()!=QFile::NoError) {
+            QMessageBox::warning(widget(),"DialPad","Не удалось прочитать профили. Проверьте формат, версию и значения.");
+            return;
+        }
+        QStringList details;
+        auto describe=[&](QString name,const Profile &p) {
+            details<<name+(p.menu ? " · с меню" : " · без меню");
+            for (int i=0;i<4;i++) {
+                auto label=actionName(p.actions[i]);
+                if (p.shortcuts[i]) label+=" ("+QKeySequence(p.shortcuts[i]).toString()+")";
+                details<<bindings[i].name+" — "+label;
+            }
+            details<<"";
+        };
+        describe("Общий",Profile::from(s));
+        for (auto i=s.apps.cbegin();i!=s.apps.cend();++i) describe(i.key(),i.value());
+        QMessageBox box(QMessageBox::Question,"Предпросмотр импорта",
+            QString("Заменить общий профиль и список приложений? В файле %1 профилей приложений. "
+                    "Проверьте сочетания перед импортом. Для сохранения нажмите «Применить».").arg(s.apps.size()),
+            QMessageBox::Ok|QMessageBox::Cancel,widget());
+        box.setDetailedText(details.join('\n'));
+        box.setDefaultButton(QMessageBox::Cancel);
+        if (box.exec()==QMessageBox::Ok) fill(s);
     }
     void updateArrows() {
         int i=order->currentRow();
@@ -717,6 +792,66 @@ public:
         field(geometry,"Центр по Y",&Settings::y,200,1500,1);
         field(geometry,"Диаметр кольца",&Settings::diameter,400,1600,5);
         field(geometry,"Диаметр кнопки",&Settings::center,80,1500,5);
+        auto *profiles=page("Профили");
+        auto *selection=new QHBoxLayout;
+        selection->addStretch();
+        selection->addWidget(new QLabel("Профиль"));
+        profile=new QComboBox;
+        profile->setObjectName("profile");
+        profile->setMinimumContentsLength(20);
+        profile->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        selection->addWidget(profile);
+        selection->addStretch();
+        root->addLayout(selection);
+        connect(profile,&QComboBox::currentIndexChanged,this,[this] {
+            if (!filling) fill(values(),profile->currentData().toString());
+        });
+        auto *noteApps=new QLabel("Выберите профиль над вкладками. Для него меняются действия и включение меню. "
+                                   "Порядок секторов, жесты и чувствительность общие.");
+        noteApps->setWordWrap(true);
+        profiles->addRow(noteApps);
+        auto *id=new QLineEdit;
+        id->setObjectName("appId");
+        id->setMaxLength(136);
+        id->setMinimumWidth(210);
+        id->setPlaceholderText("Например, org.kde.kate");
+        auto *add=new QPushButton("Добавить");
+        add->setObjectName("addProfile");
+        removeApp=new QPushButton("Удалить");
+        removeApp->setObjectName("removeProfile");
+        auto *appRow=new QHBoxLayout;
+        appRow->addWidget(id);
+        appRow->addWidget(add);
+        profiles->addRow("ID приложения",appRow);
+        appRow->addWidget(removeApp);
+        profiles->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        connect(add,&QPushButton::clicked,this,[this,id,tabs] {
+            auto key=Profiles::normalize(id->text());
+            auto s=values();
+            if (!Profiles::validId(key) || s.apps.contains(key) || s.apps.size()>=Profiles::limit) {
+                QMessageBox::warning(widget(),"DialPad","Задайте уникальный ID латиницей. Допустимо до 32 приложений.");
+                return;
+            }
+            s.apps.insert(key,Profile::from(s));
+            fill(s,key);
+            id->clear();
+            tabs->setCurrentIndex(1);
+        });
+        connect(removeApp,&QPushButton::clicked,this,[this] {
+            auto s=values();
+            s.apps.remove(currentId);
+            fill(s);
+        });
+        auto *files=new QHBoxLayout;
+        for (bool importing:{true,false}) {
+            auto *button=new QPushButton(importing ? "Импорт…" : "Экспорт…");
+            files->addWidget(button);
+            connect(button,&QPushButton::clicked,this,[this,importing]{transfer(importing);});
+        }
+        profiles->addRow(files);
+        focusStatus=new QLabel;
+        focusStatus->setWordWrap(true);
+        profiles->addRow(focusStatus);
         root->addWidget(tabs);
         auto *note = new QLabel(local ? "Проверка мышью. «Применить» сохраняет только локальный профиль." :
            "Пока кольцо активно, курсор неподвижен. После выключения он работает со следующего касания. Жесты можно проверить мышью на схеме.");
@@ -737,7 +872,7 @@ public:
     void defaults() override { journal->defaults(); fill(Settings{}); }
     void save() override {
         auto s = values();
-        if (!shortcutError(s).isEmpty()) {setNeedsSave(true);return;}
+        if (!shortcutError(s).isEmpty()) {hint->setText(shortcutError(s));setNeedsSave(true);return;}
         if (s==saved) {journal->saveUser(); refresh(); return;}
         if (!s.valid() || !s.save()) {
             if (!local) px13::userEvent("dial","Не удалось сохранить профиль",true);
