@@ -3,9 +3,9 @@
         "Name": "Заряд батареи",
         "Description": "Порог зарядки и временная полная зарядка ASUS ProArt PX13",
         "Icon": "battery",
-        "Version": "0.1.1"
+        "Version": "0.1.6"
     },
     "X-KDE-System-Settings-Parent-Category": "px13",
-    "X-KDE-Keywords": "PX13,аккумулятор,батарея,порог,зарядка,battery,charge,limit,ASUS",
+    "X-KDE-Keywords": "PX13,аккумулятор,батарея,порог,зарядка,журнал,запись,диагностика,battery,charge,limit,ASUS",
     "X-KDE-Weight": 40
 }

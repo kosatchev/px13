@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 mkdir -p build/{home,tmp}
 options=()
 if [[ -f ../keyboard/.sdk/env ]]; then
-    source env.sh
+    source ../common/env.sh
     options=(-DCMAKE_PREFIX_PATH="$SDK" -DKF6CoreAddons_DIR="$PWD/../keyboard/.sdk" -DKF6KCMUtils_DIR="$PWD/../keyboard/.sdk")
 fi
 export TMPDIR="$PWD/build/tmp" HOME="$PWD/build/home"

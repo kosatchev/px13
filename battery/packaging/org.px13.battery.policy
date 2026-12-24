@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>PX13</vendor>
+  <action id="org.px13.battery.logging">
+    <description>change battery logging for all users</description>
+    <description xml:lang="ru">изменить ведение журнала батареи для всех пользователей</description>
+    <message>Allow PX13 to change battery logging for all users?</message>
+    <message xml:lang="ru">Разрешить PX13 изменить ведение журнала батареи для всех пользователей?</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/px13-battery</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">diagnostics</annotate>
+  </action>
+  <action id="org.px13.battery.save-logging">
+    <description>change battery charge settings and logging</description>
+    <description xml:lang="ru">изменить настройки зарядки и ведение журнала батареи</description>
+    <message>Allow PX13 to change battery charge settings and logging?</message>
+    <message xml:lang="ru">Разрешить PX13 изменить настройки зарядки и ведение журнала батареи?</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/px13-battery</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">save-with-logging</annotate>
+  </action>
+</policyconfig>

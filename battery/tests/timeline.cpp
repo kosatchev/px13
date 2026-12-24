@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "diagnostics.h"
+#include <iostream>
+using namespace battery;
+#define CHECK(x) require((x),#x)
+int main() {
+    Timeline t;
+    constexpr auto sec=Timeline::second;
+    Reading s{0,74,75,"Discharging"};
+    CHECK(t.observe(s,0,"start")=="start" && t.due()==Timeline::never);
+    s.ac=1; s.status="Charging";
+    CHECK(t.observe(s,sec)=="ac-connected+charge-start");
+    CHECK(t.due()==2*sec && t.observe(s,2*sec)=="after-1s");
+    CHECK(t.observe(s,3*sec).empty());
+    s.level=75;
+    CHECK(t.observe(s,4*sec)=="limit-reached");
+    CHECK(t.observe(s,6*sec)=="after-5s");
+    CHECK(t.observe(s,31*sec)=="after-30s" && t.due()==Timeline::never);
+    s.level=76;
+    CHECK(t.observe(s,32*sec)=="limit-exceeded+over-check");
+    CHECK(t.due()==37*sec && t.observe(s,36*sec).empty());
+    CHECK(t.observe(s,37*sec)=="charging-above-limit" && t.due()==Timeline::never);
+    CHECK(t.observe(s,38*sec).empty());
+    s.status="Not_charging";
+    CHECK(t.observe(s,39*sec)=="charge-stop");
+    CHECK(t.observe(s,40*sec).empty() && t.due()==Timeline::never);
+    s.status="Charging";
+    CHECK(t.observe(s,41*sec)=="charge-start+over-check");
+    s.limit=85;
+    CHECK(t.observe(s,42*sec)=="threshold-changed" && t.due()==Timeline::never);
+    s.ac=0;
+    CHECK(t.observe(s,43*sec)=="ac-disconnected");
+    s.ac=1;
+    CHECK(t.observe(s,44*sec)=="ac-connected");
+    s.ac=0;
+    CHECK(t.observe(s,44*sec+500)=="ac-disconnected" && t.due()==Timeline::never);
+    s.ac=1;
+    CHECK(t.observe(s,45*sec)=="ac-connected" && t.due()==46*sec);
+    CHECK(t.observe(s,50*sec)=="after-5s");
+    s.limit=-1;
+    CHECK(t.observe(s,51*sec)=="threshold-changed");
+    CHECK(t.due()==75*sec);
+    CHECK(t.observe(s,75*sec)=="after-30s");
+    CHECK(t.observe(s,80*sec).empty() && t.due()==Timeline::never);
+    s.limit=75;
+    CHECK(t.observe(s,81*sec)=="threshold-changed+over-check");
+    s.ac=0;
+    CHECK(t.observe(s,82*sec)=="ac-disconnected" && t.due()==Timeline::never);
+    t=Timeline{};
+    t.arm(83*sec);
+    s.status="Discharging";
+    CHECK(t.observe(s,83*sec,"resume")=="resume" && t.due()==84*sec);
+    CHECK(t.observe(s,84*sec)=="after-1s");
+    s.ac=1;
+    CHECK(t.observe(s,85*sec)=="ac-connected" && t.due()==86*sec);
+    t=Timeline{};
+    s={0,65,75,"Discharging"};
+    CHECK(t.observe(s,0).empty());
+    s.level=64;
+    CHECK(t.observe(s,sec)=="charge-level" && t.due()==Timeline::never);
+    CHECK(t.observe(s,2*sec).empty());
+    s.level=61;
+    CHECK(t.observe(s,3*sec)=="charge-level");
+    s.level=-1;
+    CHECK(t.observe(s,4*sec).empty());
+    s={1,62,75,"Charging"};
+    CHECK(t.observe(s,5*sec)=="ac-connected+charge-start");
+    s.level=63;
+    CHECK(t.observe(s,6*sec)=="after-1s");
+    s.level=64;
+    CHECK(t.observe(s,7*sec)=="charge-level");
+    std::cout<<"PASS absolute series, no idle timer, AC bounce, thresholds, warning recheck\n";
+}

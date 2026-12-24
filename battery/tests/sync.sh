@@ -47,6 +47,7 @@ wait_for 'on 92' config/battery.conf
 test ! -f temporary-full
 echo 100 > "$limit"
 wait_for 'on 100' config/battery.conf
+wait_for 'PX13: BAT0 op=watch stage=watch saved=92 BAT0=100 action=imported' log
 echo 80 > "$limit"
 wait_for 'on 80' config/battery.conf
 "$ctl" full 'on 80'

@@ -20,15 +20,31 @@ state() {
 test ! -e test.lock && test ! -e config/battery.conf
 "$ctl" boot
 test ! -e config/battery.conf
-"$ctl" save "on 80" "off 80"
+reject save-with-logging yes "on 80" "off 80"
+reject save-with-logging on "on 80" "off 85"
+test ! -e config/battery-diagnostics && test ! -e config/battery.conf
+"$ctl" save-with-logging on "on 80" "off 80"
+test -f config/battery-diagnostics
+reject save-with-logging off "on 85" "off 80"
+test -f config/battery-diagnostics
+"$ctl" diagnostics off
+test ! -e config/battery-diagnostics
 state 80 "on 80"
 "$ctl" full "on 80"
 state 100 "on 80"
 test -f temporary-full
-"$ctl" resume
+"$ctl" resume 2>resume.log
+grep -Fq 'op=resume stage=restore temporary_full=1' resume.log
+grep -Fq 'op=resume stage=change before=100 target=100 action=write' resume.log
 state 100 "on 80"
 mv temporary-full previous-boot
-"$ctl" boot
+"$ctl" boot 2>boot.log
+grep -Fq 'op=boot stage=config enabled=1 saved=80' boot.log
+grep -Fq 'op=boot stage=change before=100 target=80 action=write' boot.log
+grep -Fq 'op=boot stage=readback target=80 BAT0=80' boot.log
+grep -Fq 'op=boot stage=done' boot.log
+"$ctl" boot 2>unchanged.log
+grep -Fq 'op=boot stage=change before=80 target=80 action=unchanged' unchanged.log
 state 80 "on 80"
 "$ctl" save "on 85" "on 80"
 "$ctl" full "on 85"
@@ -46,9 +62,12 @@ state 85 "on 85"
 echo 1 > BAT0/present
 "$ctl" save "off 85" "on 85"
 echo 100 > "$limit"
-"$ctl" boot
+"$ctl" boot 2>disabled.log
+grep -Fq 'op=boot stage=config enabled=0 saved=85' disabled.log
+! grep -q 'stage=change' disabled.log
 state 100 "off 85"
 echo bad > config/battery.conf
-reject boot
+reject boot 2>failed.log
+grep -Fq 'op=boot stage=error' failed.log
 state 100 bad
 echo "PASS mock BAT0 files, configuration, helper arguments"

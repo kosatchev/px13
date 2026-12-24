@@ -38,26 +38,36 @@ struct Config {
 // All mutations, including adoption of external writes, share a process lock.
 template<class IO> struct Controller {
     IO &io;
+    static void quiet(const char *,...) {}
+    void (*log)(const char *,...) __attribute__((format(printf,1,2))) = quiet;
     void change(int goal,int before,bool force=false) {
+        log("stage=change before=%d target=%d action=%s",before,goal,
+            !force && goal==before ? "unchanged" : "write");
         if (!force && goal==before) return;
         require(io.threshold()==before,"Порог изменён извне. Обновите страницу");
         io.writeThreshold(goal);
         io.settle();
-        require(io.threshold()==goal,"Драйвер не подтвердил порог. Проверьте текущее значение");
+        const int actual=io.threshold();
+        log("stage=readback target=%d BAT0=%d",goal,actual);
+        require(actual==goal,"Драйвер не подтвердил порог. Проверьте текущее значение");
     }
     void boot(bool resume=false) {
         Config c=io.load();
+        log("stage=config enabled=%d saved=%d",int(c.enabled),c.limit);
         if (!c.enabled) return;
         io.identify();
         for (int i=0;i<40 && !io.ready();++i) io.settle();
         require(io.ready(),"BAT0 не предоставила управление зарядкой за 10 секунд");
         io.settle();
         // /run is cleared by a reboot, but survives suspend and service restarts.
-        change(io.isFull() ? 100 : c.limit,io.threshold(),resume);
+        const bool full=io.isFull();
+        log("stage=restore temporary_full=%d",int(full));
+        change(full ? 100 : c.limit,io.threshold(),resume);
     }
     void save(Config next,Config expected) {
         next.encode();
         require(io.load()==expected,"Настройка изменилась. Перечитайте её в KDE");
+        log("stage=save enabled=%d saved=%d requested=%d",int(next.enabled),expected.limit,next.limit);
         bool full=io.isFull();
         if (!next.enabled) {
             io.store(next);
@@ -79,6 +89,7 @@ template<class IO> struct Controller {
     void temporary(bool full,Config expected) {
         auto c=io.load();
         require(c==expected,"Настройка изменилась. Перечитайте её в KDE");
+        log("stage=temporary saved=%d full=%d",c.limit,int(full));
         require(full || c.enabled,"Нет включённого порога для восстановления");
         io.identify();
         const int old=io.threshold();
@@ -100,12 +111,18 @@ template<class IO> struct Controller {
         if (!c.enabled) return;
         io.identify();
         int value=io.threshold();
-        if (value==100 && io.isFull()) return;
+        if (value==100 && io.isFull()) {
+            log("stage=watch saved=%d BAT0=100 action=keep-temporary",c.limit);
+            return;
+        }
         Config next{true,value};
         next.encode();
         if (c!=next) {
             require(io.threshold()==value && io.load()==c,"Одновременная смена порога");
             io.store(next);
+            log("stage=watch saved=%d BAT0=%d action=imported",c.limit,value);
+        } else {
+            log("stage=watch saved=%d BAT0=%d action=unchanged",c.limit,value);
         }
         if (io.isFull()) io.markFull(false);
     }

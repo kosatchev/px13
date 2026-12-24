@@ -14,4 +14,4 @@ for unit in px13-battery.service px13-battery-resume.service px13-battery-watch.
     fi
 done
 rm -f /run/px13-battery.full
-if [ "$1" = purge ]; then rm -f /etc/px13/battery.conf; fi
+if [ "$1" = purge ]; then rm -f /etc/px13/battery.conf /etc/px13/battery-diagnostics; fi

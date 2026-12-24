@@ -10,6 +10,8 @@ root="$stage/root"
 plugin=usr/lib/x86_64-linux-gnu/qt6/plugins/plasma/kcms/systemsettings_qwidgets
 mkdir -p "$root"/{DEBIAN,etc/px13,usr/libexec,usr/lib/systemd/system,usr/share/px13-battery,usr/share/doc/px13-battery,usr/share/systemsettings/categories} "$root/$plugin"
 install -m 0644 packaging/{control,triggers} "$root/DEBIAN/"
+install -Dm 0644 packaging/org.px13.Battery.conf "$root/usr/share/dbus-1/system.d/org.px13.Battery.conf"
+install -Dm 0644 packaging/org.px13.battery.policy "$root/usr/share/polkit-1/actions/org.px13.battery.policy"
 for script in preinst postinst prerm postrm; do
     sh -n "packaging/$script"
     install -m 0755 "packaging/$script" "$root/DEBIAN/"
@@ -17,10 +19,10 @@ done
 install -m 0755 build/px13-battery "$root/usr/libexec/"
 install -m 0644 build/release/kcm_px13_battery.so "$root/$plugin/"
 install -m 0644 packaging/px13-battery*.service "$root/usr/lib/systemd/system/"
-install -m 0644 ../dial/src/settings-px13.desktop "$root/usr/share/px13-battery/"
-install -m 0644 README.md "$root/usr/share/doc/px13-battery/"
-install -m 0644 ../keyboard/driver/upstream/GPL-2.0 "$root/usr/share/doc/px13-battery/copyright"
-deb=px13-battery_0.1.1_amd64.deb
+install -m 0644 ../common/settings-px13.desktop "$root/usr/share/px13-battery/"
+install -m 0644 README.md LOGGING.md log.sh "$root/usr/share/doc/px13-battery/"
+install -m 0644 ../driver/upstream/GPL-2.0 "$root/usr/share/doc/px13-battery/copyright"
+deb=px13-battery_0.1.6_amd64.deb
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"

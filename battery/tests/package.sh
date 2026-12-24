@@ -1,6 +1,18 @@
 #!/bin/bash
 set -euo pipefail
 root=$1
+policy="$root/usr/share/polkit-1/actions/org.px13.battery.policy"
+for command in diagnostics save-with-logging; do
+    test "$(xmllint --nonet --xpath "count(/policyconfig/action[
+        annotate[@key='org.freedesktop.policykit.exec.path']='/usr/libexec/px13-battery'
+        and annotate[@key='org.freedesktop.policykit.exec.argv1']='$command'
+        and message[@xml:lang='ru'] and count(defaults/*)=3
+        and defaults/allow_any='auth_admin' and defaults/allow_inactive='auth_admin'
+        and defaults/allow_active='auth_admin'])" "$policy")" = 1
+done
+bash -n "$root/usr/share/doc/px13-battery/log.sh"
+test -s "$root/usr/share/doc/px13-battery/LOGGING.md"
+test -s "$root/usr/share/dbus-1/system.d/org.px13.Battery.conf"
 tmp=$(mktemp -d "$TMPDIR/categories.XXXXXX")
 cd "$tmp"
 mkdir -p categories

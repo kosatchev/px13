@@ -1,6 +1,6 @@
 [Unit]
-Description=Remember external BAT0 threshold writes while PX13 sync is enabled
-After=px13-battery.service systemd-udev-trigger.service
+Description=PX13 BAT0 threshold synchronization and optional power diagnostics
+After=px13-battery.service systemd-udev-trigger.service dbus.service systemd-logind.service
 Before=display-manager.service
 StartLimitIntervalSec=60
 StartLimitBurst=3
@@ -19,7 +19,7 @@ ReadWritePaths=/etc/px13
 ProtectKernelTunables=yes
 ProtectKernelLogs=yes
 ProtectKernelModules=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
