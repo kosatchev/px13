@@ -16,7 +16,7 @@ for script in postinst prerm postrm; do
     sh -n "packaging/$script"
     install -m 0755 "packaging/$script" "$root/DEBIAN/"
 done
-install -m 0755 build/local/px13-dial-{session,worker} "$root/usr/libexec/"
+install -m 0755 build/local/px13-dial-{session,worker,menu} "$root/usr/libexec/"
 install -m 0644 build/local/plugins/plasma/kcms/systemsettings_qwidgets/kcm_px13_dial.so "$root/$plugin/"
 install -m 0644 packaging/px13-dial{.socket,@.service} "$root/usr/lib/systemd/system/"
 install -m 0644 packaging/px13-dial.desktop "$root/etc/xdg/autostart/"

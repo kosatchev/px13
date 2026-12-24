@@ -9,7 +9,7 @@ work=$(mktemp -d "$TMPDIR/integration.XXXXXX")
 cd "$work"
 gpu_version=$(sed -n 's/^Version: //p' "$project/gpu/packaging/control")
 [[ $gpu_version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]
-for id in driver_0.1.0 keyboard_0.2.0 "gpu_$gpu_version" dial_0.3.9; do
+for id in driver_0.1.0 keyboard_0.2.0 "gpu_$gpu_version" dial_0.4.0; do
     file="px13-${id}_amd64.deb"
     if [[ ! -e "$project/dist/$file" && ($id == gpu_* || $id == dial_*) ]]; then
         echo "SKIP missing $file"

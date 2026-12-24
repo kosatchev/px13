@@ -1,6 +1,8 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
 #include <QSlider>
 #include <QTabWidget>
 #include <KPluginFactory>
@@ -26,7 +28,7 @@ int main(int argc, char **argv)
     parent.show();
     app.processEvents();
     auto *tabs=page->findChild<QTabWidget *>();
-    if (!tabs || tabs->count()!=4 || tabs->tabText(0)!="Включение") return 12;
+    if (!tabs || tabs->count()!=5 || tabs->tabText(0)!="Включение" || tabs->tabText(2)!="Меню") return 12;
     if (argc == 3) {
         for (int i=0;i<tabs->count();++i) {
             tabs->setCurrentIndex(i);
@@ -37,6 +39,18 @@ int main(int argc, char **argv)
     }
     auto boxes = page->findChildren<QSpinBox *>();
     if (boxes.size() != 10 || module->needsSave()) return 4;
+    auto *radial=page->findChild<QCheckBox *>("radialMenu");
+    if (!radial || radial->isChecked()) return 44;
+    radial->click();
+    if (!module->needsSave()) return 45;
+    if (argc==3) {
+        tabs->setCurrentIndex(2);
+        app.processEvents();
+        if (!page->grab().save(QString::fromLocal8Bit(argv[2]).arg("radial"))) return 46;
+        tabs->setCurrentIndex(0);
+    }
+    module->load();
+    if (radial->isChecked() || module->needsSave()) return 47;
     auto *activation=page->findChild<QComboBox *>("activation");
     auto *delay=page->findChild<QSpinBox *>("activationMs");
     auto *exitDelay=page->findChild<QSpinBox *>("exitHoldMs");
@@ -120,4 +134,38 @@ int main(int argc, char **argv)
     module->load();
     if (!login->isChecked() || login->isEnabled() || enabled->isChecked() ||
         !status->text().contains("DialPad выключен") || module->needsSave()) return 41;
+    // A v0.3.7 file has no menu keys. Switching back must restore its bindings.
+    QFile old(tmp.filePath("dialrc"));
+    if (!old.open(QFile::WriteOnly|QFile::Truncate)) return 48;
+    old.write("[DialPad]\nExitTapArea=anywhere\nSwipeToActivate=true\nActivationMs=350\n"
+              "ExitHoldMs=1000\nLongTap=play\nTap=mute\nClockwise=next\n");
+    old.close();
+    module->load();
+    auto *groups=page->findChild<QCheckBox *>("menuGroups");
+    auto *list=page->findChild<QListWidget *>("menuOrder");
+    auto *lower=page->findChild<QPushButton *>("menuDown");
+    auto *hint=page->findChild<QLabel *>("dialHint");
+    if (!groups || !list || !lower || !hint || radial->isChecked() || tap->currentIndex()!=4 ||
+        activation->currentIndex()!=1 || module->needsSave()) return 49;
+    radial->click();
+    if (tap->isEnabled() || !hint->text().contains("Воспроизведение")) return 50;
+    lower->click();
+    groups->click();
+    if (list->item(0)->data(Qt::UserRole).toInt()!=1) return 51;
+    module->load();
+    if (list->item(0)->data(Qt::UserRole).toInt()!=0 || groups->isChecked() || module->needsSave()) return 52;
+    radial->click();
+    groups->click();
+    lower->click();
+    module->save();
+    module->defaults();
+    if (!module->needsSave() || radial->isChecked() || groups->isChecked()) return 53;
+    module->load();
+    if (!radial->isChecked() || !groups->isChecked() || list->item(0)->data(Qt::UserRole).toInt()!=1 ||
+        module->needsSave()) return 54;
+    radial->click();
+    module->save();
+    module->load();
+    if (!tap->isEnabled() || tap->currentIndex()!=4 || shortTap->currentIndex()!=3 ||
+        page->findChild<QComboBox *>("clockwise")->currentIndex()!=5) return 55;
 }

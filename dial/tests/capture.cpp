@@ -22,6 +22,34 @@ static void activate(Capture<Device> &c,qint64 ms=0) {
 int main() {
     Settings s;
     {
+        Settings m;
+        m.menu=true;
+        auto p=Wire::encode(m);
+        CHECK(p[0]==4 && Wire::bytes(p)==76 && Wire::decode(p)==m);
+        CHECK(!Wire::decode(p,72) && needsReopen(s,m));
+        CHECK(!Wire::readMotion({4,255,1}) && !Wire::readMotion({4,uint8_t(Gesture::Tap),2}));
+        CHECK(!Wire::readMotion({3,uint8_t(Gesture::Clockwise),1}));
+        static std::vector<Wire::Motion> packets;
+        Device dev;
+        Capture pad(dev,m,[](Event e){packets.push_back(Wire::motion(e));return true;});
+        activate(pad);
+        auto tap=[&](int t) {
+            CHECK(pad.frame(m.x,m.y,true,false,t));
+            CHECK(pad.frame(0,0,false,false,t+50));
+        };
+        auto turn=[&](int t) {
+            CHECK(pad.frame(m.x+300,m.y,true,false,t));
+            CHECK(pad.frame(m.x+150,m.y+250,true,false,t+10));
+            CHECK(pad.frame(0,0,false,false,t+20));
+        };
+        tap(1100);
+        turn(1200);
+        CHECK(dev.keys.empty() && packets.size()==2);
+        CHECK(pad.waitMs(5200,5200)==10 && pad.tick(5210) && pad.active());
+        CHECK(packets.back()==Wire::motion({Gesture::MenuTimeout}));
+        CHECK(dev.keys.empty() && pad.stop());
+    }
+    {
         Device preview;
         Capture hold(preview,s);
         CHECK(hold.waitMs(0,0)==30000);
@@ -129,7 +157,8 @@ int main() {
     }
     auto valid=Wire::encode(s);
     CHECK(Wire::decode(valid)==s);
-    CHECK(!Wire::decode(valid,sizeof(valid)-4) && !Wire::decode(valid,sizeof(valid)+4));
+    CHECK(Wire::bytes(valid)==72);
+    CHECK(!Wire::decode(valid,68) && !Wire::decode(valid,76));
     auto legacy=valid;
     legacy[0]=1;
     auto v1=Wire::decode(legacy,15*sizeof(int32_t));
@@ -225,7 +254,7 @@ int main() {
         CHECK((dev.keys==std::vector<int>{KEY_VOLUMEUP,KEY_PLAYPAUSE}));
         CHECK(pad.stop());
     }
-    for (size_t i=0;i<valid.size();++i) {
+    for (size_t i=0;i<Wire::bytes(valid)/sizeof(int32_t);++i) {
         auto p=valid;
         for (auto v:{INT_MIN,-1,INT_MAX}) {
             p[i]=v;

@@ -55,6 +55,7 @@ QString Event::text() const {
     QString label;
     switch (gesture) {
     case Gesture::None: return {};
+    case Gesture::MenuTimeout: return "Меню закрыто";
     case Gesture::Enabled: return "Кольцо включено";
     case Gesture::Disabled: return "Кольцо выключено";
     case Gesture::Timeout: return "Таймер истёк";
@@ -70,9 +71,10 @@ bool Settings::valid() const
 {
     for (auto b : bindings)
         if (this->*b.member < Action::None || this->*b.member >= Action::Count) return false;
-    return exitArea>=ExitArea::Outside && exitArea<ExitArea::Count &&
+    return layout.valid() && exitArea>=ExitArea::Outside && exitArea<ExitArea::Count &&
         step >= 5 && step <= 180 && tapMs >= 0 && tapMs <= 1000 &&
-        longMs >= 100 && longMs <= 5000 && (longTap==Action::None || longMs>tapMs) &&
+        longMs >= 100 && longMs <= 5000 && (!hasCenterHold() || longMs>tapMs) &&
+        (!holdForMenu() || longMs>exitTapMaxMs) &&
         holdMs >= 100 && holdMs <= 5000 && exitHoldMs >= 100 && exitHoldMs <= 5000 &&
         idleSec >= 0 && idleSec <= 600 &&
         diameter >= 400 && diameter <= 1600 && center >= 80 && center <= 1500 && center < diameter &&
@@ -90,6 +92,8 @@ Settings Settings::load()
     // Older profiles shared one duration for activation and exit.
     if (!group.hasKey("ExitHoldMs")) s.exitHoldMs=s.holdMs;
     s.swipeToActivate=group.readEntry("SwipeToActivate",false);
+    s.menu=group.readEntry("RadialMenu",false);
+    s.layout.decode(group.readEntry("MenuLayout",s.layout.encode()));
     s.light=group.readEntry("Light",s.light);
     s.enabled=group.readEntry("Enabled",false);
     s.autoStart=group.readEntry("AutoStart",false);
@@ -116,6 +120,8 @@ bool Settings::save() const
         group.writeEntry(b.name,QString::fromLatin1(choices[int(this->*b.member)].id));
     group.writeEntry("Light",light);
     group.writeEntry("SwipeToActivate",swipeToActivate);
+    group.writeEntry("RadialMenu",menu);
+    group.writeEntry("MenuLayout",layout.encode());
     group.writeEntry("Enabled",enabled);
     group.writeEntry("AutoStart",autoStart);
     group.writeEntry("ExitTapArea",QString::fromLatin1(exitAreas[int(exitArea)].id));
@@ -142,7 +148,7 @@ double Dial::holdProgress(qint64 ms) const
 {
     if (toggleReady(ms)) return 1.;
     int total=phase==Corner ? (s.swipeToActivate ? s.holdMs : cornerDelay()) :
-              phase==Center && s.longTap!=Action::None ? s.longMs : 0;
+              phase==Center && s.hasCenterHold() ? s.longMs : 0;
     return total ? std::min(1.,double(ms-start)/total) : -1;
 }
 
@@ -182,7 +188,7 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
             return {on ? Gesture::Enabled : Gesture::Disabled};
         }
         if (previous == Center && 2*r < s.center && ms-start >= s.tapMs) {
-            if (s.longTap!=Action::None && ms-start>=s.longMs)
+            if (s.hasCenterHold() && ms-start>=s.longMs)
                 return {Gesture::LongTap,s.longTap};
             if (s.exitArea!=ExitArea::Anywhere) return {Gesture::Tap,s.tap};
         }

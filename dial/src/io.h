@@ -39,7 +39,9 @@ struct Sink {
         if (!media) return false;
         libevdev_set_name(media.get(),"PX13 DialPad Media");
         bool needed=false;
-        for (Action a : {s.clockwise,s.counter,s.tap,s.longTap}) {
+        for (int i=1;i<int(Action::Count);++i) {
+            auto a=Action(i);
+            if (!s.menu && a!=s.clockwise && a!=s.counter && a!=s.tap && a!=s.longTap) continue;
             if (!mediaKey(a)) continue;
             needed=true;
             if (libevdev_enable_event_code(media.get(),EV_KEY,mediaKey(a),nullptr)<0) return false;

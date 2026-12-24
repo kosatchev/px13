@@ -4,6 +4,7 @@
 #include <QSlider>
 #include <QHBoxLayout>
 #include "protocol.h"
+#include "radial.h"
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingReply>
@@ -14,6 +15,7 @@
 #include <QElapsedTimer>
 #include <QFormLayout>
 #include <QLabel>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -25,6 +27,8 @@
 class Preview final : public QWidget {
     Settings settings;
     Dial dial{settings};
+    Menu::Model menu;
+    QTimer menuTimer;
     QElapsedTimer clock;
     QTimer tick;
     QString feedback;
@@ -32,14 +36,27 @@ class Preview final : public QWidget {
     bool pressed = false;
 
     QRectF pad() const {
-        const double w = std::min(width()-24., (height()-24.) * 3911/2382);
-        return {(width()-w)/2, (height()-w*2382/3911)/2, w, w*2382/3911};
+        const double room=settings.menu ? width()*.59 : width();
+        const double w = std::min(room-24., (height()-24.) * 3911/2382);
+        return {(room-w)/2, (height()-w*2382/3911)/2, w, w*2382/3911};
     }
     void sample(QPointF pos, bool down) {
         const bool active = dial.active();
         pointer = (pos-pad().topLeft()) * (3911 / pad().width());
         pressed = down;
         auto event = dial.sample(qRound(pointer.x()), qRound(pointer.y()), down, clock.elapsed());
+        if (!dial.active()) {menu.reset();menuTimer.stop();}
+        if (settings.menu && Menu::input(event.gesture)) {
+            const bool cancelled=event.gesture==Gesture::LongTap && !settings.holdForMenu() && menu.visible();
+            event=menu.consume(settings,event);
+            if (menu.visible()) {
+                feedback=Menu::label(menu.view().current());
+                menuTimer.start(Menu::timeoutMs);
+            } else {
+                menuTimer.stop();
+                feedback=cancelled ? "Выбор отменён" : "Выбрано · "+Menu::label(menu.view().current());
+            }
+        }
         if (event.gesture!=Gesture::None) feedback = event.text();
         else if (active && !dial.active()) feedback = "Таймер истёк";
         if (down && dial.holdProgress(clock.elapsed())>=0) tick.start(33);
@@ -54,12 +71,20 @@ public:
         setCursor(Qt::PointingHandCursor);
         setAccessibleName("Проверка сенсорного кольца мышью");
         clock.start();
+        menuTimer.setSingleShot(true);
+        connect(&menuTimer,&QTimer::timeout,this,[this] {
+            menu.consume(settings,{Gesture::MenuTimeout});
+            feedback="Меню закрыто";
+            update();
+        });
         connect(&tick, &QTimer::timeout, this, [this] {
             if (pressed) update();
             else if (dial.active()) sample({}, false);
         });
     }
     void reset(Settings s) {
+        menuTimer.stop();
+        menu.reset();
         tick.stop();
         settings = s;
         dial = Dial(s);
@@ -78,6 +103,9 @@ public:
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
+        if (settings.menu && (!dial.active() || menu.visible()))
+            Menu::paint(p,QRectF(width()*.59,0,width()*.41,height()),palette(),
+                        dial.active() ? menu.view() : Menu::root(settings.layout));
         p.setRenderHint(QPainter::Antialiasing);
         const auto rect = pad();
         const auto scale = rect.width()/3911;
@@ -154,8 +182,10 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     QList<Binding> bindings;
     Preview *preview;
     QLabel *hint, *rate;
-    QCheckBox *light, *enabled, *autoStart;
-    QComboBox *exitArea,*centerTap,*activation;
+    QCheckBox *light, *enabled, *autoStart, *radial, *groups;
+    QComboBox *exitArea,*centerTap,*centerHold,*activation;
+    QListWidget *order;
+    QPushButton *up,*down;
     QPushButton *start;
     QLabel *status;
     const bool local=qEnvironmentVariableIsSet("PX13_DIAL_CONFIG");
@@ -201,7 +231,8 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         if (showProfileStatus() || !widget()->isVisible()) return;
         if (!statusTimer.isActive()) statusTimer.start(1000);
         if (checking) return;
-        auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,"Status");
+        auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,
+                                               saved.menu ? "MenuStatus" : "Status");
         msg.setAutoStartService(false);
         checking=true;
         auto *call=new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg,800),this);
@@ -212,6 +243,11 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             if (showProfileStatus() || !widget()->isVisible()) return;
             using Wire::State;
             if (reply.isError()) {
+                if (saved.menu && reply.error().type()==QDBusError::UnknownMethod) {
+                    status->setText("Запущен старый агент. Выключите DialPad, нажмите «Применить», затем включите его снова.");
+                    start->hide();
+                    return;
+                }
                 status->setText(devicePath().isEmpty() ? "Тачпад PX13 не найден" :
                     "Нет связи с обработчиком DialPad · попробуйте запустить его снова");
                 start->show();
@@ -254,6 +290,10 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         s.light=light->isChecked();
         s.enabled=enabled->isChecked();
         s.autoStart=autoStart->isChecked();
+        s.menu=radial->isChecked();
+        s.layout.grouped=groups->isChecked();
+        for (int i=0;i<order->count();++i)
+            s.layout.order[i]=Menu::Item(order->item(i)->data(Qt::UserRole).toInt());
         s.exitArea=ExitArea(exitArea->currentData().toInt());
         s.swipeToActivate=activation->currentIndex()==1;
         return s;
@@ -264,8 +304,16 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         bool valid = s.valid();
         setNeedsSave(s != saved || (journal && journal->dirty()));
         setRepresentsDefaults(s == Settings{} && (!journal || !journal->requested()));
-        duration->setEnabled(s.longTap!=Action::None);
-        centerTap->setEnabled(s.exitArea!=ExitArea::Anywhere);
+        duration->setEnabled(s.hasCenterHold());
+        centerTap->setEnabled(!s.menu && s.exitArea!=ExitArea::Anywhere);
+        centerHold->setEnabled(!s.holdForMenu());
+        groups->setEnabled(s.menu);
+        order->setEnabled(s.menu);
+        updateArrows();
+        for (int i=0;i<order->count();++i) {
+            QString prefix=s.layout.grouped ? (i<2 ? "Основные" : "Другие") : QString::number(i+1);
+            order->item(i)->setText(prefix+"   ·   "+Menu::label(s.layout.order[i]));
+        }
         autoStart->setEnabled(s.enabled);
         checkStatus();
         rate->setText(QString("Шагов за оборот — %1").arg(360./s.step,0,'g',3));
@@ -283,9 +331,24 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         case ExitArea::Anywhere: message+="Короткий тап в любом месте, включая центр, выключит кольцо. Удержание центра работает как обычно."; break;
         case ExitArea::Count: break;
         }
-        if (!valid) message = s.longTap!=Action::None && s.longMs<=s.tapMs ?
-            "Удержание центра должно быть длиннее минимального касания." :
-            "Кольцо должно помещаться на тачпаде, а кнопка должна быть меньше кольца.";
+        if (s.menu) {
+            if (s.holdForMenu()) {
+                message=QString("Тап выключает кольцо. Для открытия и выбора удерживайте центр %1 мс. ").arg(s.longMs);
+                if (s.longTap!=Action::None)
+                    message+=QString("Действие «%1» временно отключено.").arg(actionName(s.longTap));
+            } else {
+                message="Коснитесь центра, поверните кольцо и коснитесь центра ещё раз для выбора. ";
+                if (s.tap!=Action::None)
+                    message+=QString("Меню заменяет действие «%1».").arg(actionName(s.tap));
+            }
+        }
+        if (!valid) {
+            if (s.holdForMenu() && s.longMs<=Settings::exitTapMaxMs)
+                message="Для меню с выходом тапом задайте удержание центра дольше 300 мс на вкладке «Чувствительность».";
+            else if (s.hasCenterHold() && s.longMs<=s.tapMs)
+                message="Удержание центра должно быть длиннее минимального касания.";
+            else message="Кольцо должно помещаться на тачпаде, а кнопка должна быть меньше кольца.";
+        }
         hint->setText(message);
         preview->setEnabled(valid);
         preview->reset(valid ? s : Settings{});
@@ -297,9 +360,29 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         light->setChecked(s.light);
         enabled->setChecked(s.enabled);
         autoStart->setChecked(s.autoStart);
+        radial->setChecked(s.menu);
+        groups->setChecked(s.layout.grouped);
+        order->clear();
+        for (auto item:s.layout.order) {
+            auto *row=new QListWidgetItem(Menu::label(item),order);
+            row->setData(Qt::UserRole,int(item));
+        }
+        order->setCurrentRow(0);
         exitArea->setCurrentIndex(exitArea->findData(int(s.exitArea)));
         activation->setCurrentIndex(s.swipeToActivate ? 1 : 0);
         filling = false;
+        refresh();
+    }
+    void updateArrows() {
+        int i=order->currentRow();
+        up->setEnabled(radial->isChecked() && i>0);
+        down->setEnabled(radial->isChecked() && i>=0 && i+1<order->count());
+    }
+    void moveItem(int offset) {
+        int i=order->currentRow();
+        if (i<0 || i+offset<0 || i+offset>=order->count()) return;
+        order->insertItem(i+offset,order->takeItem(i));
+        order->setCurrentRow(i+offset);
         refresh();
     }
     QSpinBox *field(QFormLayout *form, QString name, int Settings::*member,
@@ -355,6 +438,7 @@ public:
         preview = new Preview(widget());
         root->addWidget(preview,1);
         hint = new QLabel;
+        hint->setObjectName("dialHint");
         hint->setWordWrap(true);
         hint->setAlignment(Qt::AlignCenter);
         root->addWidget(hint);
@@ -378,11 +462,41 @@ public:
         delay->setObjectName("activationMs");
         delay->setToolTip("Сколько времени держать палец в углу перед отпусканием или началом жеста.");
         auto *actions=page("Действия");
+        auto *menuPage=page("Меню");
+        radial=new QCheckBox("Использовать радиальное меню");
+        radial->setObjectName("radialMenu");
+        menuPage->addRow(radial);
+        connect(radial,&QCheckBox::toggled,this,[this]{refresh();});
+        groups=new QCheckBox("Разделить на две группы по два пункта");
+        groups->setObjectName("menuGroups");
+        menuPage->addRow(groups);
+        connect(groups,&QCheckBox::toggled,this,[this]{refresh();});
+        order=new QListWidget;
+        order->setObjectName("menuOrder");
+        order->setAccessibleName("Порядок функций по часовой стрелке");
+        order->setFixedHeight(order->fontMetrics().height()*4+24);
+        order->setMinimumWidth(245);
+        auto *controls=new QVBoxLayout;
+        up=new QPushButton("Выше");
+        up->setObjectName("menuUp");
+        down=new QPushButton("Ниже");
+        down->setObjectName("menuDown");
+        controls->addWidget(up);
+        controls->addWidget(down);
+        auto *items=new QHBoxLayout;
+        items->setSpacing(8);
+        items->addWidget(order);
+        items->addLayout(controls);
+        menuPage->addRow(items);
+        connect(order,&QListWidget::currentRowChanged,this,[this]{updateArrows();});
+        connect(up,&QPushButton::clicked,this,[this]{moveItem(-1);});
+        connect(down,&QPushButton::clicked,this,[this]{moveItem(1);});
         binding(actions,"По часовой стрелке",&Settings::clockwise,"clockwise");
         binding(actions,"Против часовой стрелки",&Settings::counter,"counter");
         binding(actions,"Касание центра",&Settings::tap,"tap");
         centerTap=bindings.last().control;
         binding(actions,"Удержание центра",&Settings::longTap,"longTap");
+        centerHold=bindings.last().control;
         light=new QCheckBox("Подсвечивать активное кольцо");
         light->setObjectName("light");
         activationPage->addRow(QString(),light);

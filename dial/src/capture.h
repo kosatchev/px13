@@ -1,5 +1,6 @@
 #pragma once
 #include "output.h"
+#include "menu.h"
 
 // Grab only after the activating finger has lifted. Never give the compositor
 // the second half of a touch that started while the dial was active.
@@ -9,14 +10,25 @@ class Capture {
     Output<Sink> output;
     Settings settings;
     Dial dial;
+    Menu::Model menu;
+    bool (*relay)(Event);
+    qint64 menuDeadline=0;
+    bool expireMenu(qint64 ms) {
+        if (!menu.visible() || ms<menuDeadline) return true;
+        const Event timeout{Gesture::MenuTimeout};
+        menu.consume(settings,timeout);
+        return relay && relay(timeout);
+    }
     bool grabbed=false, discarding=false, down=false;
     int lastX=0,lastY=0;
     qint64 lastFrame=0;
 public:
-    Capture(Sink &io, Settings s):sink(io),output(io),settings(s),dial(s) {}
+    Capture(Sink &io, Settings s,bool (*send)(Event)=nullptr):
+        sink(io),output(io),settings(s),dial(s),relay(send) {}
     bool active() const { return grabbed; }
     int waitMs(qint64 ms,qint64 checked) const {
         auto deadline=checked+((grabbed || down) ? 500 : 30000);
+        if (menu.visible()) deadline=qMin(deadline,menuDeadline);
         if (down && !(discarding && !grabbed)) deadline=qMin(deadline,lastFrame+10000);
         return int(qMax<qint64>(0,dial.nextTick(ms,deadline)-ms));
     }
@@ -27,6 +39,7 @@ public:
             if (ok) grabbed=false;
         }
         dial=Dial(settings);
+        menu.reset();
         return output.stop() && ok;
     }
     bool configure(Settings s) {
@@ -39,6 +52,7 @@ public:
         return stop();
     }
     bool tick(qint64 ms) {
+        if (!expireMenu(ms)) return false;
         if (down) {
             if (discarding && !grabbed) return true;
             if (ms-lastFrame<10000) return discarding || output.send({},dial.indicator(ms));
@@ -49,6 +63,7 @@ public:
         return true;
     }
     bool frame(int x,int y,bool touching,bool extra,qint64 ms) {
+        if (!expireMenu(ms)) return false;
         // A release frame can clear ABS_X/Y. Use the last real contact.
         if (touching) {lastX=x;lastY=y;}
         else if (down) {x=lastX;y=lastY;}
@@ -67,6 +82,11 @@ public:
             grabbed=true;
         }
         if (grabbed && !dial.active()) return stop();
+        if (settings.menu && Menu::input(event.gesture)) {
+            if (!relay || !relay(event)) return false;
+            event=menu.consume(settings,event);
+            if (menu.visible()) menuDeadline=ms+Menu::timeoutMs;
+        }
         return output.send(event,dial.indicator(ms));
     }
 };

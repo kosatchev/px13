@@ -18,7 +18,7 @@ static bool ready(int fd) {
 }
 static void expect(int fd,const Settings &s) {
     Wire::Profile packet{};
-    CHECK(ready(fd) && recv(fd,packet.data(),sizeof(packet),MSG_TRUNC)==sizeof(packet));
+    CHECK(ready(fd) && recv(fd,packet.data(),sizeof(packet),MSG_TRUNC)==ssize_t(Wire::bytes(Wire::encode(s))));
     CHECK(packet==Wire::encode(s));
 }
 int main(int argc,char **argv) {
@@ -67,6 +67,27 @@ int main(int argc,char **argv) {
     CHECK(ready(listener));
     fd=accept4(listener,nullptr,nullptr,SOCK_CLOEXEC);
     expect(fd,s);
+    s.menu=true;
+    s.layout.grouped=true;
+    std::swap(s.layout.order[0],s.layout.order[2]);
+    CHECK(s.save() && QProcess::execute(exe,{"--apply"})==0);
+    CHECK(ready(fd) && recv(fd,&byte,1,0)==0);
+    close(fd);
+    CHECK(ready(listener));
+    fd=accept4(listener,nullptr,nullptr,SOCK_CLOEXEC);
+    expect(fd,s);
+    for (auto state:{Wire::State::MenuReady,Wire::State::Waiting,Wire::State::Active})
+        CHECK(send(fd,&state,1,MSG_NOSIGNAL)==1);
+    auto tap=Wire::motion({Gesture::Tap});
+    CHECK(send(fd,tap.data(),tap.size(),MSG_NOSIGNAL)==ssize_t(tap.size()));
+    QThread::msleep(150);
+    QDBusReply<int> status=QDBusConnection::sessionBus().call(call,QDBus::Block,300);
+    CHECK(status.isValid() && status.value()==int(Wire::State::Active));
+    Wire::State lock=Wire::State::Locked;
+    CHECK(send(fd,&lock,1,MSG_NOSIGNAL)==1);
+    QThread::msleep(100);
+    status=QDBusConnection::sessionBus().call(call,QDBus::Block,300);
+    CHECK(status.isValid() && status.value()==int(lock));
     s.enabled=false;
     CHECK(s.save() && QProcess::execute(exe,{"--apply"})==0);
     CHECK(ready(fd) && recv(fd,&byte,1,0)==0);

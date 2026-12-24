@@ -1,4 +1,5 @@
 #include "io.h"
+#include "menu.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -29,12 +30,14 @@ int main(int argc, char **argv)
         return 2;
     }
     const auto s=Settings::load();
-    out << "PX13 DialPad 0.3.9 · " << s.step << "° · касание " << s.tapMs << " мс · удержание " << s.longMs
+    out << "PX13 DialPad 0.4.0 · " << s.step << "° · касание " << s.tapMs << " мс · удержание " << s.longMs
         << " мс · активация " << s.holdMs << " мс · таймер " << s.idleSec << " с\n"
         << "Центр (" << s.x << ", " << s.y << "), диаметры " << s.diameter << "/" << s.center
         << "\nПо часовой — " << actionName(s.clockwise) << "\nПротив часовой — " << actionName(s.counter)
-        << "\nКасание — " << (s.exitArea==ExitArea::Anywhere ? QString("Выключить кольцо") : actionName(s.tap))
-        << "\nУдержание — " << actionName(s.longTap)
+        << "\nРежим — " << (s.menu ? "радиальное меню" : "прямое управление")
+        << "\nКасание — " << (s.exitArea==ExitArea::Anywhere ? QString("Выключить кольцо") :
+                              s.menu ? QString("Открыть меню или выбрать") : actionName(s.tap))
+        << "\nУдержание — " << (s.holdForMenu() ? QString("Открыть меню или выбрать") : actionName(s.longTap))
         << (s.swipeToActivate ? "\nВключение и выход — удержание и жест вниз-влево" : "\nВключение — удержание угла")
         << "\nУдержание угла для выхода — " << s.exitDelay() << " мс"
         << "\nСпособ выключения — " << exitAreaName(s.exitArea)
@@ -57,6 +60,8 @@ int main(int argc, char **argv)
     Output output(sink);
     for (int sig : {SIGINT,SIGTERM,SIGHUP,SIGPIPE}) std::signal(sig,interrupt);
     Dial dial(s);
+    Menu::Model menu;
+    qint64 menuDeadline=0;
     QElapsedTimer clock;
     clock.start();
     out << (trial ? "Проба 90 с. Обычный ввод остаётся активным. " : "Только чтение. ")
@@ -91,6 +96,16 @@ int main(int argc, char **argv)
                 y=libevdev_get_event_value(raw,EV_ABS,ABS_Y);
             }
             event=dial.sample(x,y,down,clock.elapsed());
+        }
+        if (!dial.active()) menu.reset();
+        if (menu.visible() && clock.elapsed()>=menuDeadline)
+            menu.consume(s,{Gesture::MenuTimeout});
+        if (s.menu && Menu::input(event.gesture)) {
+            event=menu.consume(s,event);
+            if (menu.visible()) {
+                menuDeadline=clock.elapsed()+Menu::timeoutMs;
+                out << "Меню · пункт " << menu.view().index+1 << Qt::endl;
+            }
         }
         if (trial && !output.send(event,dial.indicator(clock.elapsed()))) {ok=false;break;}
         if (event.gesture!=Gesture::None) out << event.text() << Qt::endl;

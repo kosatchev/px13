@@ -6,6 +6,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QFileInfo>
+#include <QProcess>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <sys/socket.h>
@@ -24,7 +25,66 @@ class Agent final : public QObject {
     QTimer retry;
     State state=State::Failed;
     bool reported=false;
+    bool negotiated=false;
+    Menu::Model menu;
+    QProcess *overlay=nullptr;
+    void hideMenu() {
+        if (!overlay) return;
+        auto *child=overlay;
+        overlay=nullptr;
+        child->closeWriteChannel();
+        child->kill();
+    }
+    void motion(Event e) {
+        menu.consume(settings,e); // Display only. The worker owns media output.
+        if (!menu.visible()) {hideMenu();return;}
+        if (!overlay) {
+            overlay=new QProcess(this);
+            auto *child=overlay;
+            auto finish=[this,child] {
+                if (overlay==child) {
+                    overlay=nullptr;
+                    update(State::DeviceError);
+                    reconnect();
+                }
+                child->deleteLater();
+            };
+            connect(child,&QProcess::finished,this,finish);
+            connect(child,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError error){
+                if (error==QProcess::FailedToStart) finish();
+            });
+            child->start(QCoreApplication::applicationDirPath()+"/px13-dial-menu",QStringList{});
+        }
+        auto view=menu.view();
+        QByteArray packet;
+        packet.append(char(view.size));
+        packet.append(char(view.index));
+        for (auto item:view.items) packet.append(char(item));
+        if (overlay && (overlay->bytesToWrite()>4096 || overlay->write(packet)!=packet.size()))
+            reconnect();
+    }
+    bool receive() {
+        Wire::Motion packet{};
+        auto n=recv(fd,packet.data(),packet.size(),MSG_TRUNC);
+        if (n==1 && packet[0]<=uint8_t(State::MenuReady)) {
+            auto next=State(packet[0]);
+            if (next==State::MenuReady) {
+                if (!settings.menu || negotiated) return false;
+                negotiated=true;
+                return true;
+            }
+            if (settings.menu && !negotiated && (next==State::Active || next==State::Waiting)) return false;
+            update(next);
+            return true;
+        }
+        if (n!=ssize_t(packet.size()) || !negotiated || state!=State::Active) return false;
+        auto event=Wire::readMotion(packet);
+        if (!event) return false;
+        motion(*event);
+        return true;
+    }
     void update(State next) {
+        if (next!=State::Active) {hideMenu();menu.reset();}
         if (reported && next==state) return;
         reported=true;
         state=next;
@@ -42,6 +102,9 @@ class Agent final : public QObject {
     }
     bool sleeping=false;
     void closeSocket() {
+        hideMenu();
+        menu.reset();
+        negotiated=false;
         if (watch) {
             watch->setEnabled(false);
             watch->deleteLater();
@@ -57,7 +120,7 @@ class Agent final : public QObject {
     }
     bool sendProfile() {
         auto packet=Wire::encode(settings);
-        return send(fd,packet.data(),sizeof(packet),MSG_NOSIGNAL)==sizeof(packet);
+        return send(fd,packet.data(),Wire::bytes(packet),MSG_NOSIGNAL)==ssize_t(Wire::bytes(packet));
     }
     void attach() {
         if (!QFileInfo::exists(QCoreApplication::applicationFilePath())) {
@@ -75,13 +138,11 @@ class Agent final : public QObject {
         }
         watch=new QSocketNotifier(fd,QSocketNotifier::Read,this);
         connect(watch,&QSocketNotifier::activated,this,[this] {
-            State incoming{};
-            if (recv(fd,&incoming,sizeof(incoming),MSG_TRUNC)!=sizeof(incoming)) {
+            if (!receive()) {
                 if (state==State::Waiting || state==State::Active) update(State::DeviceError);
                 reconnect(state==State::Locked || state==State::Inactive ? 4000 : 10000);
                 return;
             }
-            update(incoming);
         });
     }
 private slots:
@@ -102,6 +163,7 @@ public:
     ~Agent() override { closeSocket(); }
 public slots:
     int Status() const { return int(state); }
+    int MenuStatus() const { return int(state); }
     void Reload() {
         auto next=Settings::load();
         bool reopen=needsReopen(settings,next);

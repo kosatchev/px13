@@ -6,6 +6,7 @@ cd "$dir"
 mkdir config
 export XDG_CONFIG_HOME="$dir/config" XDG_CONFIG_DIRS="$dir/config" HOME="$dir" TMPDIR="$dir"
 unset PX13_DIAL_CONFIG
+export QT_QPA_PLATFORM=offscreen
 cat > bus.conf <<BUS
 <busconfig>
   <type>session</type>

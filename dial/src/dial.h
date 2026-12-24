@@ -1,5 +1,37 @@
 #pragma once
 #include <QString>
+#include <array>
+
+namespace Menu {
+enum class Item : unsigned char { Volume, Brightness, Tracks, Custom, First, Second, Back, Count };
+struct Layout {
+    std::array<Item,4> order{Item::Volume,Item::Brightness,Item::Tracks,Item::Custom};
+    bool grouped=false;
+    bool operator==(const Layout &) const = default;
+    bool valid() const {
+        unsigned seen=0;
+        for (auto item:order) {
+            if (item>Item::Custom) return false;
+            seen|=1u<<unsigned(item);
+        }
+        return seen==15;
+    }
+    int encode() const {
+        int value=grouped ? 256 : 0;
+        for (int i=0;i<4;i++) value|=int(order[i])<<(2*i);
+        return value;
+    }
+    bool decode(int value) {
+        if (value<0 || value>511) return false;
+        Layout next;
+        next.grouped=value&256;
+        for (int i=0;i<4;i++) next.order[i]=Item((value>>(2*i))&3);
+        if (!next.valid()) return false;
+        *this=next;
+        return true;
+    }
+};
+}
 
 enum class Action {
     None, Louder, Quieter, Mute, Play, Next, Previous, Brighter, Dimmer, Count
@@ -18,6 +50,10 @@ struct Settings {
     Action tap = Action::Mute, longTap = Action::None;
     bool light = true, enabled = false, autoStart = false, swipeToActivate = false;
     ExitArea exitArea = ExitArea::GestureOnly;
+    bool menu = false;
+    Menu::Layout layout;
+    bool holdForMenu() const { return menu && exitArea==ExitArea::Anywhere; }
+    bool hasCenterHold() const { return holdForMenu() || longTap!=Action::None; }
     static constexpr int exitTapMaxMs = 300;
     int exitDelay() const {
         // A short tap must never double as a hold in gesture-only mode.
@@ -32,7 +68,7 @@ struct Settings {
 QString deviceName();
 QString devicePath();
 
-enum class Gesture { None, Enabled, Disabled, Timeout, Clockwise, Counter, Tap, LongTap };
+enum class Gesture { None, Enabled, Disabled, Timeout, Clockwise, Counter, Tap, LongTap, MenuTimeout };
 struct Event {
     Gesture gesture = Gesture::None;
     Action action = Action::None;

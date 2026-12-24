@@ -34,11 +34,21 @@ bool dropPrivileges() {
 }
 
 State run(Seat::Guard &guard,libevdev *dev,Sink &sink,Settings settings) {
-    Capture capture(sink,settings);
+    Capture capture(sink,settings,[](Event e) {
+        auto packet=Wire::motion(e);
+        return send(peer,packet.data(),packet.size(),MSG_NOSIGNAL|MSG_DONTWAIT)==ssize_t(packet.size());
+    });
     auto key=[dev](int code){return libevdev_get_event_value(dev,EV_KEY,code);};
     if (key(BTN_TOUCH)) capture.frame(0,0,true,true,now());
     State state=State::Waiting;
+    if (settings.menu && !notify(State::MenuReady)) return State::Failed;
     if (!notify(state)) return State::Failed;
+    auto publish=[&] {
+        const State next=capture.active()?State::Active:State::Waiting;
+        if (next!=state && !notify(next)) return false;
+        state=next;
+        return true;
+    };
     qint64 checked=now();
     State result=State::DeviceError;
     while (!stopped) {
@@ -79,16 +89,13 @@ State run(Seat::Guard &guard,libevdev *dev,Sink &sink,Settings settings) {
                            key(BTN_TOOL_QUINTTAP)||key(BTN_LEFT)||key(BTN_RIGHT);
                 if (!capture.frame(libevdev_get_event_value(dev,EV_ABS,ABS_X),
                                    libevdev_get_event_value(dev,EV_ABS,ABS_Y),
-                                   key(BTN_TOUCH),extra,e.time.tv_sec*1000LL+e.time.tv_usec/1000)) {
+                                   key(BTN_TOUCH),extra,e.time.tv_sec*1000LL+e.time.tv_usec/1000) || !publish()) {
                     ok=false;break;
                 }
             }
         }
         // Process a queued release or cancellation before lighting a stationary hold.
-        if (!ok || !capture.tick(now())) break;
-        State next=capture.active()?State::Active:State::Waiting;
-        if (next!=state && !notify(next)) break;
-        state=next;
+        if (!ok || !capture.tick(now()) || !publish()) break;
     }
     if (!capture.stop() && !sink.lightFailed) return State::DeviceError;
     if (sink.lightFailed) return State::LightFailed;
