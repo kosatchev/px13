@@ -36,10 +36,11 @@ static_assert(std::size(choices)==size_t(Action::Count));
 constexpr Choice exitAreas[] = {
     {"outside","Вне кольца, включая угол"},
     {"corner","Только в правом верхнем углу"},
-    {"anywhere","В любой области тачпада"}
+    {"anywhere","В любой области тачпада"},
+    {"gesture","Выключать жестом"}
 };
 static_assert(std::size(exitAreas)==size_t(ExitArea::Count));
-constexpr int exitMinMs=20, exitMaxMs=300, exitSlop=60;
+constexpr int exitMinMs=20, exitSlop=60;
 }
 
 QString exitAreaName(ExitArea area) {
@@ -175,7 +176,7 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         if (previous == Up) return {};
         last = ms;
         const auto elapsed=ms-start;
-        const bool shortTap=tapCandidate && elapsed>=exitMinMs && elapsed<=exitMaxMs;
+        const bool shortTap=tapCandidate && elapsed>=exitMinMs && elapsed<=Settings::exitTapMaxMs;
         if (toggle || (previous==Corner && on && inCorner && shortTap)) {
             on = !on;
             return {on ? Gesture::Enabled : Gesture::Disabled};
@@ -199,7 +200,7 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         startX=x;
         startY=y;
         swipe=Swipe::Waiting;
-        tapCandidate=on;
+        tapCandidate=on && s.exitArea!=ExitArea::GestureOnly;
         remainder = 0;
         if (inCorner) phase = Corner;
 

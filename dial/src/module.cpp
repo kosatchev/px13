@@ -221,9 +221,14 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             start->setVisible(state!=State::Active && state!=State::Waiting);
             switch (state) {
             case State::Waiting: status->setText("Ожидание жеста · тачпад подключён"); break;
-            case State::Active: status->setText(saved.swipeToActivate ?
-                "Кольцо активно · повторите жест ↙ или коротко коснитесь правого верхнего угла" :
-                "Кольцо активно · для выхода коротко коснитесь правого верхнего угла"); break;
+            case State::Active:
+                if (saved.swipeToActivate)
+                    status->setText("Кольцо активно · для выхода повторите жест ↙");
+                else if (saved.exitArea==ExitArea::GestureOnly)
+                    status->setText(QString("Кольцо активно · удерживайте правый верхний угол %1 мс и отпустите").arg(saved.exitDelay()));
+                else
+                    status->setText("Кольцо активно · для выхода коротко коснитесь правого верхнего угла");
+                break;
             case State::Missing: status->setText("Тачпад PX13 недоступен"); break;
             case State::Busy: status->setText("Тачпад занят другим обработчиком"); break;
             case State::LightFailed: status->setText("Подсветка недоступна · попробуйте отключить её"); break;
@@ -249,7 +254,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         s.light=light->isChecked();
         s.enabled=enabled->isChecked();
         s.autoStart=autoStart->isChecked();
-        s.exitArea=ExitArea(exitArea->currentIndex());
+        s.exitArea=ExitArea(exitArea->currentData().toInt());
         s.swipeToActivate=activation->currentIndex()==1;
         return s;
     }
@@ -268,6 +273,11 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             QString("Для включения и выключения удерживайте правый верхний угол %1 мс, проведите вниз-влево и отпустите палец. ") :
             QString("Удерживайте правый верхний угол %1 мс и отпустите палец. ")).arg(s.holdMs);
         switch (s.exitArea) {
+        case ExitArea::GestureOnly:
+            if (!s.swipeToActivate || s.exitDelay()!=s.exitHoldMs)
+                message+=QString("Для выхода удерживайте угол %1 мс. ").arg(s.exitDelay());
+            message+="Короткий тап не выключает кольцо.";
+            break;
         case ExitArea::Outside: message+="Для выхода коснитесь области вне кольца, включая правый верхний угол."; break;
         case ExitArea::Corner: message+="Для выхода коротко коснитесь этого же угла."; break;
         case ExitArea::Anywhere: message+="Короткий тап в любом месте, включая центр, выключит кольцо. Удержание центра работает как обычно."; break;
@@ -287,7 +297,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         light->setChecked(s.light);
         enabled->setChecked(s.enabled);
         autoStart->setChecked(s.autoStart);
-        exitArea->setCurrentIndex(int(s.exitArea));
+        exitArea->setCurrentIndex(exitArea->findData(int(s.exitArea)));
         activation->setCurrentIndex(s.swipeToActivate ? 1 : 0);
         filling = false;
         refresh();
@@ -379,9 +389,10 @@ public:
         connect(light,&QCheckBox::toggled,this,[this]{refresh();});
         exitArea=new QComboBox;
         exitArea->setObjectName("exitArea");
-        for (int i=0;i<int(ExitArea::Count);++i) exitArea->addItem(exitAreaName(ExitArea(i)));
-        exitArea->setToolTip("Короткий тап длится от 20 до 300 мс. Вращение сохраняет кольцо активным.");
-        actions->addRow("Выключать тапом",exitArea);
+        for (auto mode:{ExitArea::GestureOnly,ExitArea::Outside,ExitArea::Corner,ExitArea::Anywhere})
+            exitArea->addItem(exitAreaName(mode),int(mode));
+        exitArea->setToolTip("В режиме «Выключать жестом» повторите жест включения. В остальных режимах можно выйти и тапом.");
+        actions->addRow("Способ выключения",exitArea);
         connect(exitArea,&QComboBox::currentIndexChanged,this,[this]{refresh();});
         auto *gestures = page("Чувствительность");
         auto *row=new QHBoxLayout;
@@ -401,7 +412,9 @@ public:
         gestures->addRow(QString(),rate);
         field(gestures,"Минимальное касание центра",&Settings::tapMs,0,1000,10," мс");
         duration=field(gestures,"Удержание центра",&Settings::longMs,100,5000,50," мс");
-        field(gestures,"Удержание угла для выхода",&Settings::exitHoldMs,100,5000,50," мс")->setObjectName("exitHoldMs");
+        auto *exitDelay=field(gestures,"Удержание угла для выхода",&Settings::exitHoldMs,100,5000,50," мс");
+        exitDelay->setObjectName("exitHoldMs");
+        exitDelay->setToolTip("В режиме «Выключать жестом» удержание должно длиться дольше короткого тапа (300 мс).");
         field(gestures,"Таймер бездействия",&Settings::idleSec,0,600,5," с");
         auto *geometry = page("Геометрия");
         field(geometry,"Центр по X",&Settings::x,200,1800,1);

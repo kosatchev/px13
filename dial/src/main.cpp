@@ -29,15 +29,15 @@ int main(int argc, char **argv)
         return 2;
     }
     const auto s=Settings::load();
-    out << "PX13 DialPad 0.3.8 · " << s.step << "° · касание " << s.tapMs << " мс · удержание " << s.longMs
+    out << "PX13 DialPad 0.3.9 · " << s.step << "° · касание " << s.tapMs << " мс · удержание " << s.longMs
         << " мс · активация " << s.holdMs << " мс · таймер " << s.idleSec << " с\n"
         << "Центр (" << s.x << ", " << s.y << "), диаметры " << s.diameter << "/" << s.center
         << "\nПо часовой — " << actionName(s.clockwise) << "\nПротив часовой — " << actionName(s.counter)
         << "\nКасание — " << (s.exitArea==ExitArea::Anywhere ? QString("Выключить кольцо") : actionName(s.tap))
         << "\nУдержание — " << actionName(s.longTap)
         << (s.swipeToActivate ? "\nВключение и выход — удержание и жест вниз-влево" : "\nВключение — удержание угла")
-        << "\nУдержание угла для выхода — " << s.exitHoldMs << " мс"
-        << "\nВыключать тапом — " << exitAreaName(s.exitArea)
+        << "\nУдержание угла для выхода — " << s.exitDelay() << " мс"
+        << "\nСпособ выключения — " << exitAreaName(s.exitArea)
         << "\nПодсветка — " << (s.light ? "при активации" : "отключена") << Qt::endl;
     if (args.empty() || args==QStringList{"--status"}) return 0;
     if (!trial && args!=QStringList{"--monitor"}) return 2;

@@ -82,11 +82,14 @@ int main(int argc, char **argv)
     auto *tap=page->findChild<QComboBox *>("longTap");
     auto *shortTap=page->findChild<QComboBox *>("tap");
     auto *exitArea=page->findChild<QComboBox *>("exitArea");
-    if (!exitArea || !shortTap || exitArea->count()!=3 || exitArea->currentIndex()!=0) return 23;
+    if (!exitArea || !shortTap || exitArea->count()!=4 || exitArea->currentIndex()!=0 ||
+        exitArea->currentText()!="Выключать жестом" || !shortTap->isEnabled()) return 23;
     const auto oldAction=shortTap->currentIndex();
     exitArea->setCurrentIndex(1);
-    if (!shortTap->isEnabled()) return 24;
+    if (!shortTap->isEnabled() || exitArea->currentData().toInt()!=0) return 24;
     exitArea->setCurrentIndex(2);
+    if (!shortTap->isEnabled() || exitArea->currentData().toInt()!=1) return 42;
+    exitArea->setCurrentIndex(3);
     if (shortTap->isEnabled() || !tap || !tap->isEnabled()) return 25;
     if (!slider || !light || !tap || !light->isChecked() || tap->currentIndex()!=0) return 10;
     slider->setValue(155);
@@ -105,9 +108,13 @@ int main(int argc, char **argv)
     if (!module->needsSave() || step->value()!=45 || !light->isChecked() || tap->currentIndex()!=0) return 8;
     module->load();
     if (activation->currentIndex()!=1 || delay->value()!=350 || exitDelay->value()!=1000) return 35;
-    if (exitArea->currentIndex()!=2 || shortTap->isEnabled() || shortTap->currentIndex()!=oldAction) return 27;
+    if (exitArea->currentIndex()!=3 || shortTap->isEnabled() || shortTap->currentIndex()!=oldAction) return 27;
     if (!enabled->isChecked() || !login->isChecked()) return 17;
     if (module->needsSave() || step->value()!=30 || light->isChecked() || tap->currentIndex()!=4) return 9;
+    exitArea->setCurrentIndex(0);
+    module->save();
+    module->load();
+    if (exitArea->currentIndex()!=0 || !shortTap->isEnabled() || module->needsSave()) return 43;
     enabled->setChecked(false);
     module->save();
     module->load();

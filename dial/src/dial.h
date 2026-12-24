@@ -6,7 +6,8 @@ enum class Action {
 };
 QString actionName(Action action);
 
-enum class ExitArea { Outside, Corner, Anywhere, Count };
+// Numeric values are also used by previously installed session agents.
+enum class ExitArea { Outside=0, Corner=1, Anywhere=2, GestureOnly=3, Count };
 QString exitAreaName(ExitArea area);
 
 struct Settings {
@@ -16,7 +17,12 @@ struct Settings {
     Action clockwise = Action::Louder, counter = Action::Quieter;
     Action tap = Action::Mute, longTap = Action::None;
     bool light = true, enabled = false, autoStart = false, swipeToActivate = false;
-    ExitArea exitArea = ExitArea::Outside;
+    ExitArea exitArea = ExitArea::GestureOnly;
+    static constexpr int exitTapMaxMs = 300;
+    int exitDelay() const {
+        // A short tap must never double as a hold in gesture-only mode.
+        return exitArea==ExitArea::GestureOnly ? qMax(exitHoldMs,exitTapMaxMs+1) : exitHoldMs;
+    }
     bool operator==(const Settings &) const = default;
     bool valid() const;
     static Settings load();
@@ -60,7 +66,7 @@ private:
     bool on = false;
     enum class Swipe { Waiting, Moving, Ready } swipe = Swipe::Waiting;
     bool tapCandidate = false, inCorner = false;
-    int cornerDelay() const { return on ? s.exitHoldMs : s.holdMs; }
+    int cornerDelay() const { return on ? s.exitDelay() : s.holdMs; }
     bool canHold() const {
         return phase==Corner && inCorner && swipe==Swipe::Waiting && (on || !s.swipeToActivate);
     }

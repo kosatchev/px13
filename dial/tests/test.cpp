@@ -12,7 +12,7 @@ int main(int argc, char **argv)
     CHECK(tmp.isValid());
     qputenv("PX13_DIAL_CONFIG", tmp.filePath("dialrc").toUtf8());
     Settings s;
-    CHECK(Settings::load() == s);
+    CHECK(Settings::load() == s && s.exitArea==ExitArea::GestureOnly);
     s.step = 30;
     CHECK(s.save() && Settings::load() == s);
     auto bad = s;
@@ -35,7 +35,7 @@ int main(int argc, char **argv)
     legacy.close();
     auto old=Settings::load();
     CHECK(old.step==15 && old.light && old.tap==Action::None && old.clockwise==Action::Louder);
-    CHECK(old.exitArea==ExitArea::Outside);
+    CHECK(old.exitArea==ExitArea::GestureOnly);
     CHECK(!old.swipeToActivate && old.holdMs==650 && old.exitHoldMs==650);
     {
         Settings cfg;
@@ -78,7 +78,7 @@ int main(int argc, char **argv)
             }
         }
     }
-    for (auto mode:{ExitArea::Corner,ExitArea::Anywhere,ExitArea::Outside}) {
+    for (auto mode:{ExitArea::GestureOnly,ExitArea::Corner,ExitArea::Anywhere,ExitArea::Outside}) {
         auto profile=s;
         profile.exitArea=mode;
         CHECK(profile.save() && Settings::load()==profile);
@@ -127,7 +127,9 @@ int main(int argc, char **argv)
     d.cancelTouch();
     CHECK(d.sample(s.x,s.y,false,3700).gesture==Gesture::None);
     CHECK(d.sample(0,0,false,33700).gesture==Gesture::Timeout && !d.active());
-    Dial lit(Settings{});
+    Settings outside;
+    outside.exitArea=ExitArea::Outside;
+    Dial lit(outside);
     lit.sample(3800,100,true,0);
     lit.sample(3800,100,false,1000);
     CHECK(lit.indicator(1000));

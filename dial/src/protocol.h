@@ -29,7 +29,8 @@ inline std::optional<Settings> decode(const Profile &p,size_t bytes=sizeof(Profi
         !(p[0]==3 && bytes==sizeof(Profile))) return {};
     if (p[14]!=0 && p[14]!=1) return {};
     Settings s;
-    if (p[0]>=2) s.exitArea=ExitArea(p[15]);
+    // Version 1 had no exit mode field and always exited on an outside touch.
+    s.exitArea=p[0]>=2 ? ExitArea(p[15]) : ExitArea::Outside;
     if (p[0]==3 && p[16]!=0 && p[16]!=1) return {};
     s.swipeToActivate=p[0]==3 && p[16];
     s.exitHoldMs=p[0]==3 ? p[17] : p[3];

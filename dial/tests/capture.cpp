@@ -70,7 +70,26 @@ int main() {
         CHECK(hold.frame(0,0,false,false,2750) && !hold.active());
         CHECK(device.grabs.size()==2 && device.lights.size()==8 && device.keys.empty());
     }
-    for (auto area:{ExitArea::Corner,ExitArea::Anywhere,ExitArea::Outside}) {
+    {
+        auto cfg=s;
+        cfg.exitHoldMs=100;
+        Device dev;
+        Capture pad(dev,cfg);
+        activate(pad);
+        int t=1200;
+        for (auto point:{std::pair{3800,100},{2300,800},{cfg.x+300,cfg.y},{cfg.x,cfg.y}}) {
+            CHECK(pad.frame(point.first,point.second,true,false,t));
+            CHECK(pad.tick(t+300));
+            CHECK(pad.frame(0,0,false,false,t+300) && pad.active());
+            CHECK(dev.grabs.size()==1 && dev.lights.size()==2);
+            t+=500;
+        }
+        CHECK(dev.keys==std::vector<int>{KEY_MUTE});
+        CHECK(pad.frame(3800,100,true,false,3300));
+        CHECK(pad.tick(3601) && dev.lights.size()==4 && pad.active());
+        CHECK(pad.frame(0,0,false,false,3601) && !pad.active());
+    }
+    for (auto area:{ExitArea::GestureOnly,ExitArea::Corner,ExitArea::Anywhere,ExitArea::Outside}) {
         for (bool light:{true,false}) {
             auto cfg=s;
             cfg.exitArea=area;
@@ -82,6 +101,12 @@ int main() {
             for (int i=0;i<20;++i) {
                 const int t=i*2000;
                 const bool wasActive=i%2!=0;
+                if (wasActive && area==ExitArea::GestureOnly) {
+                    CHECK(pad.frame(3800,100,true,false,t-300));
+                    CHECK(pad.frame(0,0,false,false,t-200) && pad.active());
+                    CHECK(pad.frame(2300,800,true,false,t-150));
+                    CHECK(pad.frame(0,0,false,false,t-50) && pad.active());
+                }
                 // Too early, then a completed diagonal deliberately reversed.
                 CHECK(pad.frame(3800,100,true,false,t));
                 CHECK(pad.frame(3500,400,true,false,t+349));
@@ -107,14 +132,17 @@ int main() {
     CHECK(!Wire::decode(valid,sizeof(valid)-4) && !Wire::decode(valid,sizeof(valid)+4));
     auto legacy=valid;
     legacy[0]=1;
-    CHECK(!Wire::decode(legacy) && Wire::decode(legacy,15*sizeof(int32_t))==s);
+    auto v1=Wire::decode(legacy,15*sizeof(int32_t));
+    CHECK(!Wire::decode(legacy) && v1 && v1->exitArea==ExitArea::Outside);
     legacy[0]=2;
+    legacy[15]=1;
     legacy[3]=650;
     auto old=Wire::decode(legacy,16*sizeof(int32_t));
-    CHECK(old && old->holdMs==650 && old->exitHoldMs==650 && !old->swipeToActivate);
+    CHECK(old && old->exitArea==ExitArea::Corner && old->holdMs==650 && old->exitHoldMs==650 && !old->swipeToActivate);
     CHECK(!Wire::decode(legacy));
     {
         Settings swipe;
+        swipe.exitArea=ExitArea::Outside;
         swipe.swipeToActivate=true;
         swipe.holdMs=350;
         CHECK(Wire::decode(Wire::encode(swipe))==swipe);
@@ -204,6 +232,7 @@ int main() {
             CHECK(!Wire::decode(p));
         }
     }
+    s.exitArea=ExitArea::Outside;
     Device d;
     Capture c(d,s);
     CHECK(c.frame(s.x,s.y,true,false,10) && c.frame(s.x,s.y,false,false,60));
