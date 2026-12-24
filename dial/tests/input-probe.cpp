@@ -12,11 +12,12 @@ class Probe final : public QWidget {
     QLabel *status;
     QPushButton *button;
     bool x=false,y=false,sent=false;
+    int shortcuts=0;
 public:
     Probe() {
-        setWindowTitle("PX13 · Проверка прокрутки");
+        setWindowTitle("PX13 · Проверка ввода");
         auto *layout=new QVBoxLayout(this);
-        status=new QLabel("Сначала разрешите управление указателем через портал.");
+        status=new QLabel("Проба двух осей прокрутки и Shift+F9. Разрешите указатель и клавиатуру.");
         button=new QPushButton("Запросить доступ");
         button->setMinimumSize(450,165);
         button->setFocusPolicy(Qt::NoFocus);
@@ -25,7 +26,7 @@ public:
         connect(&portal,&InputPortal::changed,this,[this] {
             if (portal.status()==InputPortal::Granted) {
                 status->setText("Оставьте курсор над кнопкой и нажмите её.");
-                button->setText("Проверить обе оси");
+                button->setText("Отправить прокрутку и Shift+F9");
                 button->setEnabled(true);
             } else if (!sent) status->setText("Портал не разрешил ввод.");
         });
@@ -33,19 +34,24 @@ public:
             if (sent || !isActiveWindow() || !button->underMouse()) return;
             button->setEnabled(false);
             if (portal.status()!=InputPortal::Granted) {
-                portal.request(InputPortal::Pointer);
+                portal.request(InputPortal::Pointer|InputPortal::Keyboard);
                 return;
             }
             sent=true;
             portal.scroll(0,1);
             portal.scroll(1,1);
+            portal.shortcut(QKeyCombination(Qt::ShiftModifier,Qt::Key_F9).toCombined());
             QTimer::singleShot(1000,this,[this]{
                 portal.close();
-                std::printf("vertical=%d horizontal=%d\n",y,x);
-                qApp->exit(x && y ? 0 : 1);
+                std::printf("vertical=%d horizontal=%d shortcut=%d\n",y,x,shortcuts);
+                qApp->exit(x && y && shortcuts==1 ? 0 : 1);
             });
         });
         QTimer::singleShot(90000,this,[]{qApp->exit(2);});
+    }
+    void keyPressEvent(QKeyEvent *e) override {
+        if (sent && isActiveWindow() && e->key()==Qt::Key_F9 && e->modifiers()==Qt::ShiftModifier)
+            ++shortcuts;
     }
     void wheelEvent(QWheelEvent *e) override {
         if (sent && isActiveWindow()) {

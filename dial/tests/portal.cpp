@@ -1,9 +1,17 @@
 #include "portal.h"
 #include "protocol.h"
 #include "scroll.h"
+#include "shortcut.h"
 #include <QCoreApplication>
 #include <QDBusMessage>
 #include <QDBusContext>
+#include <QDBusReply>
+#include <QProcess>
+#include <QThread>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <cstring>
 #include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <cstdio>
@@ -32,7 +40,11 @@ public:
     bool denied=false;
     uint mask=0;
     int x=0,y=0;
+    QList<int> keys;
 public slots:
+    void NotifyKeyboardKeycode(const QDBusObjectPath &,const QVariantMap &,int key,uint state) {
+        keys.append(state ? key : -key);
+    }
     QDBusObjectPath CreateSession(const QVariantMap &options) {
         return answer(options,{{"session_handle","/org/freedesktop/portal/desktop/session/test/mock"}});
     }
@@ -68,8 +80,33 @@ int main(int argc,char **argv) {
     CHECK(service.mask==2 && !portal.scroll(2,1) && !portal.scroll(0,5));
     CHECK(portal.scroll(0,-2) && portal.scroll(1,3));
     waitUntil([&]{return service.y==-2 && service.x==3;});
+    const int chord=QKeyCombination(Qt::ShiftModifier,Qt::Key_F9).toCombined();
+    CHECK(!portal.shortcut(chord));
     portal.close();
     CHECK(!portal.scroll(1,1));
+    portal.request(InputPortal::Keyboard);
+    waitUntil([&]{return portal.status()==InputPortal::Granted;});
+    CHECK(!portal.scroll(1,1) && !portal.shortcut(Qt::Key_A) && !portal.shortcut(-1));
+    CHECK(portal.shortcut(chord));
+    waitUntil([&]{return service.keys.size()>=4;});
+    CHECK(service.keys==QList<int>({KEY_LEFTSHIFT,KEY_F9,-KEY_F9,-KEY_LEFTSHIFT}));
+    auto closed=QDBusMessage::createSignal("/org/freedesktop/portal/desktop/session/test/mock",
+                                          "org.freedesktop.portal.Session","Closed");
+    closed<<QVariantMap{};
+    CHECK(bus.send(closed));
+    waitUntil([&]{return portal.status()==InputPortal::Idle;});
+    CHECK(!portal.shortcut(chord));
+    Settings keys;
+    keys.clockwise=keys.counter=keys.tap=keys.longTap=Action::Shortcut;
+    auto before=Wire::encode(keys);
+    keys.shortcuts={chord,chord+1,chord+2,chord+3};
+    CHECK(Wire::encode(keys)==before && keys.inputDevices()==1);
+    CHECK(keys.save() && Settings::load()==keys);
+    int index=0;
+    for (auto g:{Gesture::Clockwise,Gesture::Counter,Gesture::Tap,Gesture::LongTap}) {
+        auto action=Menu::Model{}.consume(keys,{g,Action::None,4});
+        CHECK(action.shortcut(keys)==keys.shortcuts[index++]);
+    }
     Settings s;
     s.clockwise=Action::ScrollDown;
     s.counter=Action::ScrollUp;
@@ -88,6 +125,52 @@ int main(int argc,char **argv) {
     s.invertHorizontal=true;
     CHECK(scrollCommand(s,{Gesture::Tap,Action::ScrollLeft}).steps==3);
     CHECK(s.save() && Settings::load()==s);
+    // Real agent, private session bus, fake worker. No system devices.
+    CHECK(argc==2);
+    int listener=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC|SOCK_NONBLOCK,0);
+    sockaddr_un addr{};
+    addr.sun_family=AF_UNIX;
+    std::strcpy(addr.sun_path,"fixture.sock");
+    CHECK(!bind(listener,reinterpret_cast<sockaddr *>(&addr),sizeof(addr)) && !listen(listener,1));
+    keys.enabled=true;
+    keys.counter=Action::ScrollDown;
+    CHECK(keys.save());
+    service.keys.clear();
+    QProcess agent;
+    agent.start(QString::fromLocal8Bit(argv[1]),{"--apply"});
+    int fd=-1;
+    waitUntil([&]{if (fd<0) fd=accept4(listener,nullptr,nullptr,SOCK_CLOEXEC);return fd>=0;});
+    Wire::Profile packet{};
+    CHECK(recv(fd,packet.data(),sizeof(packet),MSG_TRUNC)==sizeof(packet));
+    CHECK(packet[0]==5 && packet==Wire::encode(keys));
+    auto publish=[&](Wire::State state){CHECK(send(fd,&state,1,MSG_NOSIGNAL)==1);};
+    auto status=[&](const QString &method) {
+        return bus.call(QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,method),QDBus::Block,300);
+    };
+    auto grant=[&]{
+        QDBusReply<int> result=status("InputStatus");
+        CHECK(result.isValid());
+        return result.value()>>8;
+    };
+    publish(Wire::State::MenuReady);
+    publish(Wire::State::Waiting);
+    waitUntil([&]{return status("Status").arguments().value(0).toInt()==int(Wire::State::Waiting);});
+    CHECK(grant()==InputPortal::Idle);
+    CHECK(status("ToggleInput").type()==QDBusMessage::ReplyMessage);
+    waitUntil([&]{return grant()==InputPortal::Granted;});
+    CHECK(service.mask==3);
+    publish(Wire::State::Active);
+    auto step=Wire::motion({Gesture::Clockwise,Action::None,3});
+    CHECK(send(fd,step.data(),step.size(),MSG_NOSIGNAL)==ssize_t(step.size()));
+    waitUntil([&]{return service.keys.size()>=4;});
+    publish(Wire::State::Locked);
+    waitUntil([&]{return grant()==InputPortal::Idle;});
+    CHECK(service.keys==QList<int>({KEY_LEFTSHIFT,KEY_F9,-KEY_F9,-KEY_LEFTSHIFT}));
+    close(fd);
+    close(listener);
+    keys.enabled=false;
+    CHECK(keys.save() && QProcess::execute(QString::fromLocal8Bit(argv[1]),{"--apply"})==0);
+    CHECK(agent.waitForFinished(2000) && !agent.exitCode());
     Dial d(s);
     d.sample(3800,100,true,0);
     CHECK(d.sample(3800,100,false,1000).gesture==Gesture::Enabled);

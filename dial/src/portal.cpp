@@ -1,4 +1,5 @@
 #include "portal.h"
+#include "shortcut.h"
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
@@ -105,7 +106,9 @@ bool InputPortal::send(const QString &method,const QVariantList &args) {
     msg << QVariant::fromValue(QDBusObjectPath(session)) << QVariantMap{};
     for (const auto &arg:args) msg << arg;
     auto *watch=new QDBusPendingCallWatcher(bus.asyncCall(msg,1500),this);
+    ++inFlight;
     connect(watch,&QDBusPendingCallWatcher::finished,this,[this,current=session](auto *w) {
+        --inFlight;
         QDBusPendingReply<> reply=*w;
         w->deleteLater();
         if (reply.isError() && session==current) finish(Failed);
@@ -113,6 +116,16 @@ bool InputPortal::send(const QString &method,const QVariantList &args) {
     return true;
 }
 bool InputPortal::scroll(uint axis,int steps) {
-    if (state!=Granted || !(mask&Pointer) || axis>1 || !steps || steps < -4 || steps > 4) return false;
+    if (state!=Granted || !(mask&Pointer) || inFlight>=32 || axis>1 || !steps || steps < -4 || steps > 4) return false;
     return send("NotifyPointerAxisDiscrete",{axis,steps});
+}
+
+bool InputPortal::shortcut(int value) {
+    if (state!=Granted || !(mask&Keyboard)) return false;
+    const auto chord=Shortcut::parse(value);
+    if (!chord.size || inFlight+2*chord.size>32) return false;
+    // Submit down/up together, with no timer, retry, or held state between gestures.
+    for (int i=0;i<chord.size;++i) send("NotifyKeyboardKeycode",{chord.codes[i],1u});
+    for (int i=chord.size-1;i>=0;--i) send("NotifyKeyboardKeycode",{chord.codes[i],0u});
+    return true;
 }

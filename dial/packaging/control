@@ -1,5 +1,5 @@
 Package: px13-dial
-Version: 0.4.0
+Version: 0.5.0
 Architecture: amd64
 Section: kde
 Priority: optional

@@ -7,6 +7,8 @@
 #include "radial.h"
 #include "portal.h"
 #include "desktop.h"
+#include "shortcut.h"
+#include <QKeySequenceEdit>
 #include <QStandardItemModel>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -180,7 +182,14 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     Settings saved;
     px13::JournalPanel *journal=nullptr;
     struct Field { int Settings::*member; QSpinBox *control; };
-    struct Binding { Action Settings::*member; QComboBox *control; };
+    struct Binding {
+        Action Settings::*member;
+        QComboBox *control;
+        QKeySequenceEdit *editor;
+        QString name;
+        int checked=0;
+        QString warning;
+    };
     QList<Field> fields;
     QList<Binding> bindings;
     Preview *preview;
@@ -196,6 +205,48 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     QLabel *permission;
     DesktopActions *desktop=nullptr;
     QLabel *desktopNote;
+    QLabel *keyNote;
+    QString shortcutError(const Settings &s) const {
+        for (int i=0;i<bindings.size();++i)
+            if (s.*bindings[i].member==Action::Shortcut && !Shortcut::parse(s.shortcuts[i]).size)
+                return bindings[i].name+" — задайте одну комбинацию. Для букв и цифр нужен Ctrl, Alt или Meta.";
+        return {};
+    }
+    void updateKeys(const Settings &s) {
+        QStringList notes;
+        for (int i=0;i<bindings.size();++i) {
+            auto &b=bindings[i];
+            bool selected=s.*b.member==Action::Shortcut;
+            b.editor->setVisible(selected);
+            b.editor->setEnabled(b.control->isEnabled());
+            const int key=selected ? s.shortcuts[i] : 0;
+            if (key!=b.checked) {
+                b.checked=key;
+                b.warning.clear();
+                if (!local && Shortcut::parse(key).size) {
+                    auto msg=QDBusMessage::createMethodCall("org.kde.kglobalaccel","/kglobalaccel",
+                        "org.kde.KGlobalAccel","isGlobalShortcutAvailable");
+                    msg.setAutoStartService(false);
+                    msg << key << QString();
+                    auto *watch=new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg,1200),this);
+                    connect(watch,&QDBusPendingCallWatcher::finished,this,[this,i,key](auto *w){
+                        QDBusPendingReply<bool> reply=*w;
+                        w->deleteLater();
+                        if (bindings[i].checked!=key) return;
+                        bindings[i].warning=reply.isError() ? "не удалось проверить в KDE" :
+                            reply.value() ? "" : "уже занято в KDE";
+                        updateKeys(values());
+                    });
+                }
+            }
+            if (!selected) continue;
+            if (!b.control->isEnabled()) notes<<b.name+" — занято меню или выходом";
+            else if (i<2 && s.menu && !s.hasItem(Menu::Item::Custom)) notes<<b.name+" — нужен сектор «Мои действия»";
+            else if (!b.warning.isEmpty()) notes<<b.name+" — "+b.warning;
+        }
+        keyNote->setText(notes.join(". "));
+        keyNote->setVisible(!notes.isEmpty());
+    }
     void desktopOptions() {
         auto enable=[](QComboBox *box,int index,bool available) {
             auto *model=qobject_cast<QStandardItemModel *>(box->model());
@@ -286,7 +337,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 return;
             }
             auto state=State(reply.value()&255);
-            if (saved.scrolls()) {
+            if (saved.inputDevices()) {
                 auto grant=InputPortal::Status(reply.value()>>8);
                 const bool open=grant==InputPortal::Granted || grant==InputPortal::Pending;
                 authorize->setEnabled(open || state==State::Waiting);
@@ -297,7 +348,9 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 case InputPortal::Denied: permission->setText("Доступ отклонён. Повторите запрос вручную.");break;
                 case InputPortal::Failed: permission->setText("Портал ввода недоступен или вернул ошибку.");break;
                 default: permission->setText(state==State::Active ? "Выключите кольцо перед запросом доступа." :
-                                            "Для прокрутки разрешите управление указателем в системном диалоге.");
+                        saved.inputDevices()==3 ? "Портал запросит управление указателем и клавиатурой." :
+                        saved.inputDevices()==1 ? "Портал запросит управление клавиатурой." :
+                        "Портал запросит управление указателем.");
                 }
             }
             start->setVisible(state!=State::Active && state!=State::Waiting);
@@ -332,7 +385,12 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     Settings values() const {
         Settings s;
         for (auto f : fields) s.*f.member = f.control->value();
-        for (auto b : bindings) s.*b.member = Action(b.control->currentIndex());
+        for (int i=0;i<bindings.size();++i) {
+            const auto &b=bindings[i];
+            s.*b.member=Action(b.control->currentIndex());
+            auto sequence=b.editor->keySequence();
+            s.shortcuts[i]=sequence.isEmpty() ? 0 : sequence[0].toCombined();
+        }
         s.light=light->isChecked();
         s.enabled=enabled->isChecked();
         s.autoStart=autoStart->isChecked();
@@ -356,14 +414,15 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         duration->setEnabled(s.hasCenterHold());
         centerTap->setEnabled(!s.menu && s.exitArea!=ExitArea::Anywhere);
         centerHold->setEnabled(!s.holdForMenu());
+        updateKeys(s);
         groups->setEnabled(s.menu);
         order->setEnabled(s.menu);
         sector->setEnabled(s.menu);
-        if (local || !s.scrolls() || !s.enabled || s!=saved) {
+        if (local || !s.inputDevices() || !s.enabled || s!=saved) {
             authorize->setEnabled(false);
             authorize->setText("Разрешить ввод…");
-            permission->setText(local ? "Предпросмотр без отправки ввода." : !s.scrolls() ?
-                "Назначьте прокрутку на вкладке «Действия» или «Меню»." : "Включите DialPad и примените настройки.");
+            permission->setText(local ? "Предпросмотр без отправки ввода." : !s.inputDevices() ?
+                "Сначала назначьте прокрутку или сочетание клавиш." : "Включите DialPad и примените настройки.");
         }
         updateArrows();
         for (int i=0;i<order->count();++i) {
@@ -405,6 +464,8 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 message="Удержание центра должно быть длиннее минимального касания.";
             else message="Кольцо должно помещаться на тачпаде, а кнопка должна быть меньше кольца.";
         }
+        const auto error=shortcutError(s);
+        if (!error.isEmpty()) {valid=false;message=error;}
         hint->setText(message);
         preview->setEnabled(valid);
         preview->reset(valid ? s : Settings{});
@@ -412,7 +473,11 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     void fill(Settings s) {
         filling = true;
         for (auto f : fields) f.control->setValue(s.*f.member);
-        for (auto b : bindings) b.control->setCurrentIndex(int(s.*b.member));
+        for (int i=0;i<bindings.size();++i) {
+            const auto &b=bindings[i];
+            b.control->setCurrentIndex(int(s.*b.member));
+            b.editor->setKeySequence(s.shortcuts[i] ? QKeySequence(s.shortcuts[i]) : QKeySequence{});
+        }
         light->setChecked(s.light);
         enabled->setChecked(s.enabled);
         autoStart->setChecked(s.autoStart);
@@ -464,8 +529,19 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         auto *box=new QComboBox;
         box->setObjectName(id);
         for (int i=0;i<int(Action::Count);++i) box->addItem(actionName(Action(i)));
-        bindings.append({member,box});
-        form->addRow(name,box);
+        auto *editor=new QKeySequenceEdit;
+        editor->setObjectName(id+"Keys");
+        editor->setAccessibleName(name);
+        editor->setMaximumSequenceLength(1);
+        editor->setClearButtonEnabled(true);
+        editor->setToolTip("Одна комбинация. Буквы и знаки соответствуют физическим клавишам US.");
+        editor->setMaximumWidth(155);
+        auto *row=new QHBoxLayout;
+        row->addWidget(box);
+        row->addWidget(editor);
+        bindings.append({member,box,editor,name,0,{}});
+        form->addRow(name,row);
+        connect(editor,&QKeySequenceEdit::keySequenceChanged,this,[this]{refresh();});
         connect(box,&QComboBox::currentIndexChanged,this,[this]{refresh();});
     }
 public:
@@ -583,6 +659,10 @@ public:
             exitArea->addItem(exitAreaName(mode),int(mode));
         exitArea->setToolTip("В режиме «Выключать жестом» повторите жест включения. В остальных режимах можно выйти и тапом.");
         actions->addRow("Способ выключения",exitArea);
+        keyNote=new QLabel;
+        keyNote->setObjectName("shortcutNote");
+        keyNote->setWordWrap(true);
+        actions->addRow(keyNote);
         desktopNote=new QLabel;
         desktopNote->setWordWrap(true);
         actions->addRow(desktopNote);
@@ -657,6 +737,7 @@ public:
     void defaults() override { journal->defaults(); fill(Settings{}); }
     void save() override {
         auto s = values();
+        if (!shortcutError(s).isEmpty()) {setNeedsSave(true);return;}
         if (s==saved) {journal->saveUser(); refresh(); return;}
         if (!s.valid() || !s.save()) {
             if (!local) px13::userEvent("dial","Не удалось сохранить профиль",true);

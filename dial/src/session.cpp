@@ -46,6 +46,7 @@ class Agent final : public QObject {
         auto action=menu.consume(settings,e);
         auto scroll=scrollCommand(settings,action);
         if (scroll.steps) portal.scroll(scroll.axis,scroll.steps);
+        if (auto key=action.shortcut(settings)) portal.shortcut(key);
         if (desktop && action.action>=Action::NextWindow && action.action<=Action::PreviousDesktop)
             desktop->invoke(action);
         if (!menu.visible()) {hideMenu();return;}
@@ -180,8 +181,8 @@ public slots:
     int InputStatus() const { return int(state) | (int(portal.status())<<8); }
     void ToggleInput() {
         if (portal.status()==InputPortal::Granted || portal.status()==InputPortal::Pending) portal.close();
-        else if (settings.scrolls() && state==State::Waiting && negotiated && fd>=0)
-            portal.request(InputPortal::Pointer);
+        else if (settings.inputDevices() && state==State::Waiting && negotiated && fd>=0)
+            portal.request(settings.inputDevices());
     }
     void Reload() {
         auto next=Settings::load();

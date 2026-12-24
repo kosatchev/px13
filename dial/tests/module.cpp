@@ -1,6 +1,7 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
+#include <QKeySequenceEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSlider>
@@ -168,4 +169,24 @@ int main(int argc, char **argv)
     module->load();
     if (!tap->isEnabled() || tap->currentIndex()!=4 || shortTap->currentIndex()!=3 ||
         page->findChild<QComboBox *>("clockwise")->currentIndex()!=5) return 55;
+    auto *cw=page->findChild<QComboBox *>("clockwise");
+    auto *editor=page->findChild<QKeySequenceEdit *>("clockwiseKeys");
+    auto *note=page->findChild<QLabel *>("shortcutNote");
+    if (!editor || !note || editor->maximumSequenceLength()!=1) return 56;
+    cw->setCurrentText("Сочетание клавиш");
+    if (editor->isHidden() || !hint->text().contains("комбинацию")) return 57;
+    editor->setKeySequence(QKeySequence("Ctrl+Shift+Z"));
+    module->save();
+    module->defaults();
+    if (!editor->keySequence().isEmpty()) return 58;
+    module->load();
+    if (module->needsSave() || editor->keySequence()!=QKeySequence("Ctrl+Shift+Z")) return 59;
+    shortTap->setCurrentText("Сочетание клавиш");
+    if (!note->text().contains("выходом")) return 60;
+    module->load();
+    if (argc==3) {
+        tabs->setCurrentIndex(1);
+        app.processEvents();
+        if (!page->grab().save(QString::fromLocal8Bit(argv[2]).arg("keys"))) return 61;
+    }
 }

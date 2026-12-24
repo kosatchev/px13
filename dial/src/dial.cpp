@@ -34,7 +34,8 @@ constexpr Choice choices[] = {
     {"scroll-up","Прокрутить вверх"}, {"scroll-down","Прокрутить вниз"},
     {"scroll-left","Прокрутить влево"}, {"scroll-right","Прокрутить вправо"},
     {"window-next","Следующее окно"}, {"window-previous","Предыдущее окно"},
-    {"desktop-next","Следующий рабочий стол"}, {"desktop-previous","Предыдущий рабочий стол"}
+    {"desktop-next","Следующий рабочий стол"}, {"desktop-previous","Предыдущий рабочий стол"},
+    {"shortcut","Сочетание клавиш"}
 };
 static_assert(std::size(choices)==size_t(Action::Count));
 constexpr Choice exitAreas[] = {
@@ -100,6 +101,7 @@ Settings Settings::load()
     s.scrollStep=qBound(1,group.readEntry("ScrollStep",1),4);
     s.invertVertical=group.readEntry("InvertVertical",false);
     s.invertHorizontal=group.readEntry("InvertHorizontal",false);
+    for (int i=0;i<4;i++) s.shortcuts[i]=group.readEntry(QString("Shortcut%1").arg(i),0);
     s.layout.decode(group.readEntry("MenuLayout",s.layout.encode()));
     s.light=group.readEntry("Light",s.light);
     s.enabled=group.readEntry("Enabled",false);
@@ -131,6 +133,7 @@ bool Settings::save() const
     group.writeEntry("ScrollStep",scrollStep);
     group.writeEntry("InvertVertical",invertVertical);
     group.writeEntry("InvertHorizontal",invertHorizontal);
+    for (int i=0;i<4;i++) group.writeEntry(QString("Shortcut%1").arg(i),shortcuts[i]);
     group.writeEntry("MenuLayout",layout.encode());
     group.writeEntry("Enabled",enabled);
     group.writeEntry("AutoStart",autoStart);

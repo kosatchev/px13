@@ -16,6 +16,7 @@ public:
     void close();
     Status status() const { return state; }
     bool scroll(uint axis,int steps);
+    bool shortcut(int value);
 signals:
     void changed();
 private slots:
@@ -27,6 +28,7 @@ private:
     Status state=Idle;
     QString pending,session;
     uint mask=0;
+    int inFlight=0;
     QTimer timeout;
     void begin(Phase next);
     void clearRequest();

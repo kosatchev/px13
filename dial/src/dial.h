@@ -48,7 +48,7 @@ struct Layout {
 enum class Action {
     None, Louder, Quieter, Mute, Play, Next, Previous, Brighter, Dimmer,
     ScrollUp, ScrollDown, ScrollLeft, ScrollRight,
-    NextWindow, PreviousWindow, NextDesktop, PreviousDesktop, Count
+    NextWindow, PreviousWindow, NextDesktop, PreviousDesktop, Shortcut, Count
 };
 QString actionName(Action action);
 
@@ -68,6 +68,8 @@ struct Settings {
     Menu::Layout layout;
     int scrollStep=1;
     bool invertVertical=false,invertHorizontal=false;
+    std::array<int,4> shortcuts{}; // User session only, never encoded in Wire::Profile.
+    uint inputDevices() const { return (scrolls()?2u:0u) | (uses(Action::Shortcut)?1u:0u); }
     bool uses(Action a) const {
         if (!menu || std::find(layout.order.begin(),layout.order.end(),Menu::Item::Custom)!=layout.order.end())
             if (clockwise==a || counter==a) return true;
@@ -112,6 +114,16 @@ struct Event {
     Action action = Action::None;
     int count = 1;
     QString text() const;
+    int shortcut(const Settings &s) const {
+        if (action!=Action::Shortcut) return 0;
+        switch (gesture) {
+        case Gesture::Clockwise: return s.shortcuts[0];
+        case Gesture::Counter: return s.shortcuts[1];
+        case Gesture::Tap: return s.shortcuts[2];
+        case Gesture::LongTap: return s.shortcuts[3];
+        default: return 0;
+        }
+    }
 };
 
 class Dial {
