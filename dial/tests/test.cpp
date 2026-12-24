@@ -63,6 +63,20 @@ int main(int argc, char **argv)
         cancelled.sample(3800,100,true,650);
         CHECK(!cancelled.indicator(650));
         CHECK(cancelled.sample(3800,100,false,700).gesture==Gesture::None);
+        for (int path=0;path<3;++path) {
+            Dial d(cfg);
+            for (int t:{0,1000}) {
+                d.sample(3800,100,true,t);
+                if (path==0) d.sample(3730,155,true,t+250); // drift during hold
+                if (path==1) d.sample(3590,160,true,t+350); // curved start
+                d.sample(3550,350,true,t+400);
+                if (path==2) d.sample(3580,280,true,t+450); // finger rolls on lift
+                CHECK(d.indicator(t+455)!=d.active());
+                CHECK(d.sample(3580,280,false,t+460).gesture==
+                      (t==0 ? Gesture::Enabled : Gesture::Disabled));
+                CHECK(d.sample(3580,280,false,t+470).gesture==Gesture::None);
+            }
+        }
     }
     for (auto mode:{ExitArea::Corner,ExitArea::Anywhere,ExitArea::Outside}) {
         auto profile=s;

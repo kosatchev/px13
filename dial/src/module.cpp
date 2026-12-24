@@ -114,7 +114,7 @@ public:
         p.setPen(QPen(accent,1.5));
         p.drawRoundedRect(corner,7,7);
         p.drawLine(corner.center()-QPointF(4,-4),corner.center()+QPointF(4,-4));
-        if (settings.swipeToActivate && !dial.active()) {
+        if (settings.swipeToActivate) {
             const auto tip=corner.center()+QPointF(-390,390)*scale;
             p.setPen(QPen(accent,2,Qt::SolidLine,Qt::RoundCap));
             p.drawLine(corner.center(),tip);
@@ -126,10 +126,10 @@ public:
         p.setFont(headline);
         QRectF body = rect.adjusted(14, rect.height()*.48,-14,-8);
         const double progress=dial.holdProgress(clock.elapsed());
-        QString text=feedback.isEmpty() ? "Кольцо выключено" : feedback;
+        QString text=feedback.isEmpty() ? "Проверка мышью" : feedback;
         if (progress>=0) {
             text=progress<1 ? "Удерживайте…" :
-                dial.awaitingSwipe() ? "Проведите вниз-влево ↙" : "Отпустите кнопку мыши";
+                dial.awaitingSwipe(clock.elapsed()) ? "Проведите вниз-влево ↙" : "Отпустите кнопку мыши";
             QRectF track(body.left()+20,body.bottom()-8,body.width()-40,4);
             p.fillRect(track,outline);
             track.setWidth(track.width()*progress);
@@ -163,7 +163,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     QTimer statusTimer;
     bool eventFilter(QObject *obj,QEvent *event) override {
         if (obj==widget()) {
-            if (event->type()==QEvent::Show) {statusTimer.start(1000); checkStatus();}
+            if (event->type()==QEvent::Show) checkStatus();
             if (event->type()==QEvent::Hide) statusTimer.stop();
         }
         return KCModule::eventFilter(obj,event);
@@ -177,10 +177,30 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             px13::userEvent("dial","Не удалось запустить обработчик сеанса",true);
             QMessageBox::warning(widget(),"DialPad","Профиль сохранён. Не удалось запустить обработчик сеанса.");
         }
-        else status->setText("Применение настроек…");
+        else if (saved.enabled) status->setText("Применение настроек…");
+    }
+    bool showProfileStatus() {
+        const auto s=values();
+        QString message;
+        if (s.enabled!=saved.enabled)
+            message=s.enabled ? "Нажмите «Применить», чтобы включить DialPad." :
+                                "Нажмите «Применить», чтобы выключить DialPad.";
+        else if (!s.enabled)
+            message="DialPad выключен. Отметьте «Включить DialPad» и нажмите «Применить».";
+        else if (s!=saved)
+            message="Нажмите «Применить», чтобы использовать новые настройки.";
+        else if (local)
+            message="Устройство не используется.";
+        else return false;
+        statusTimer.stop();
+        start->hide();
+        status->setText((local ? QStringLiteral("Локальный профиль · ") : QString())+message);
+        return true;
     }
     void checkStatus() {
-        if (local || checking || !widget()->isVisible()) return;
+        if (showProfileStatus() || !widget()->isVisible()) return;
+        if (!statusTimer.isActive()) statusTimer.start(1000);
+        if (checking) return;
         auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,"Status");
         msg.setAutoStartService(false);
         checking=true;
@@ -189,18 +209,21 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             checking=false;
             QDBusPendingReply<int> reply=*w;
             w->deleteLater();
+            if (showProfileStatus() || !widget()->isVisible()) return;
             using Wire::State;
             if (reply.isError()) {
                 status->setText(devicePath().isEmpty() ? "Тачпад PX13 не найден" :
-                    (saved.enabled ? "Тачпад подключён · обработчик остановлен" : "Тачпад подключён · DialPad выключен"));
-                start->setVisible(saved.enabled);
+                    "Нет связи с обработчиком DialPad · попробуйте запустить его снова");
+                start->show();
                 return;
             }
             auto state=State(reply.value());
             start->setVisible(state!=State::Active && state!=State::Waiting);
             switch (state) {
-            case State::Waiting: status->setText("Тачпад подключён · ожидание жеста"); break;
-            case State::Active: status->setText("Кольцо активно · для выхода коротко коснитесь правого верхнего угла"); break;
+            case State::Waiting: status->setText("Ожидание жеста · тачпад подключён"); break;
+            case State::Active: status->setText(saved.swipeToActivate ?
+                "Кольцо активно · повторите жест ↙ или коротко коснитесь правого верхнего угла" :
+                "Кольцо активно · для выхода коротко коснитесь правого верхнего угла"); break;
             case State::Missing: status->setText("Тачпад PX13 недоступен"); break;
             case State::Busy: status->setText("Тачпад занят другим обработчиком"); break;
             case State::LightFailed: status->setText("Подсветка недоступна · попробуйте отключить её"); break;
@@ -239,10 +262,11 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         duration->setEnabled(s.longTap!=Action::None);
         centerTap->setEnabled(s.exitArea!=ExitArea::Anywhere);
         autoStart->setEnabled(s.enabled);
-        start->setEnabled(saved.enabled && s==saved);
+        checkStatus();
         rate->setText(QString("Шагов за оборот — %1").arg(360./s.step,0,'g',3));
-        QString message=QString("Удерживайте правый верхний угол %1 мс").arg(s.holdMs);
-        message+=s.swipeToActivate ? ", проведите вниз-влево и отпустите палец. " : " и отпустите палец. ";
+        QString message=(s.swipeToActivate ?
+            QString("Для включения и выключения удерживайте правый верхний угол %1 мс, проведите вниз-влево и отпустите палец. ") :
+            QString("Удерживайте правый верхний угол %1 мс и отпустите палец. ")).arg(s.holdMs);
         switch (s.exitArea) {
         case ExitArea::Outside: message+="Для выхода коснитесь области вне кольца, включая правый верхний угол."; break;
         case ExitArea::Corner: message+="Для выхода коротко коснитесь этого же угла."; break;
@@ -296,6 +320,7 @@ public:
         enabled->setObjectName("enabled");
         autoStart=new QCheckBox("Запускать при входе в KDE");
         autoStart->setObjectName("autoStart");
+        autoStart->setToolTip("Автозапуск работает только при включённом DialPad.");
         start=new QPushButton("Запустить сейчас");
         start->hide();
         switches->addStretch();
@@ -306,6 +331,7 @@ public:
         switches->addStretch();
         root->addLayout(switches);
         status=new QLabel(local ? "Локальный профиль · устройство не используется" : "Проверка подключения…");
+        status->setObjectName("dialStatus");
         status->setAlignment(Qt::AlignCenter);
         status->setWordWrap(true);
         root->addWidget(status);
@@ -404,12 +430,13 @@ public:
             setNeedsSave(true);
             return;
         }
+        const bool updateSession=saved.enabled || s.enabled;
         saved = s;
         journal->saveUser();
         if (!local) px13::userEvent("dial",QString("Профиль сохранён · включён %1 · подсветка %2 · шаг %3°")
                                   .arg(int(s.enabled)).arg(int(s.light)).arg(s.step));
         refresh();
-        startSession();
+        if (updateSession) startSession();
     }
 };
 

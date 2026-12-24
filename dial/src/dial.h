@@ -39,10 +39,9 @@ public:
     explicit Dial(Settings config) : s(config) {}
     Event sample(int x, int y, bool down, qint64 ms);
     bool active() const { return on; }
-    bool awaitingSwipe() const { return phase==Corner && !on && s.swipeToActivate && !swiped; }
-    int cornerDelay() const { return on ? s.exitHoldMs : s.holdMs; }
+    bool awaitingSwipe(qint64 ms) const { return phase==Corner && s.swipeToActivate && !toggleReady(ms); }
     qint64 nextTick(qint64 ms,qint64 deadline) const {
-        if (phase==Corner && s.light && !awaitingSwipe() && start+cornerDelay()>ms)
+        if (s.light && canHold() && start+cornerDelay()>ms)
             return qMin(deadline,start+cornerDelay());
         if (phase==Up && on && s.idleSec)
             return qMin(deadline,last+s.idleSec*1000);
@@ -50,8 +49,7 @@ public:
     }
     bool indicator(qint64 ms) const {
         if (!s.light || (phase==Outside && s.exitArea==ExitArea::Outside)) return false;
-        // Show the pending state while the finger is still in the corner.
-        if (phase==Corner && !awaitingSwipe() && ms-start>=cornerDelay()) return !on;
+        if (toggleReady(ms)) return !on;
         return on;
     }
     double holdProgress(qint64 ms) const;
@@ -60,7 +58,15 @@ private:
     Settings s;
     enum Phase { Up, Ignore, Outside, Corner, Center, Ring } phase = Up;
     bool on = false;
-    bool tapCandidate = false, swiped = false;
+    enum class Swipe { Waiting, Moving, Ready } swipe = Swipe::Waiting;
+    bool tapCandidate = false, inCorner = false;
+    int cornerDelay() const { return on ? s.exitHoldMs : s.holdMs; }
+    bool canHold() const {
+        return phase==Corner && inCorner && swipe==Swipe::Waiting && (on || !s.swipeToActivate);
+    }
+    bool toggleReady(qint64 ms) const {
+        return (phase==Corner && swipe==Swipe::Ready) || (canHold() && ms-start>=cornerDelay());
+    }
     int startX = 0, startY = 0;
     qint64 start = 0, last = 0;
     double angle = 0, remainder = 0;

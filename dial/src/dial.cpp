@@ -139,7 +139,9 @@ QString devicePath()
 
 double Dial::holdProgress(qint64 ms) const
 {
-    int total=phase==Corner ? cornerDelay() : phase==Center && s.longTap!=Action::None ? s.longMs : 0;
+    if (toggleReady(ms)) return 1.;
+    int total=phase==Corner ? (s.swipeToActivate ? s.holdMs : cornerDelay()) :
+              phase==Center && s.longTap!=Action::None ? s.longMs : 0;
     return total ? std::min(1.,double(ms-start)/total) : -1;
 }
 
@@ -153,8 +155,8 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         on = false;
         if (!down) return {Gesture::Timeout};
     }
-    const bool corner = isCorner(x,y);
-    if (!on && phase!=Corner && (phase!=Up || !down || !corner)) {
+    inCorner = isCorner(x,y);
+    if (!on && phase!=Corner && (phase!=Up || !down || !inCorner)) {
         phase=down ? Ignore : Up;
         return {};
     }
@@ -168,14 +170,13 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         tapCandidate=false;
     if (!down) {
         const auto previous = phase;
+        const bool toggle=toggleReady(ms);
         phase = Up;
         if (previous == Up) return {};
         last = ms;
         const auto elapsed=ms-start;
         const bool shortTap=tapCandidate && elapsed>=exitMinMs && elapsed<=exitMaxMs;
-        const bool enable=s.swipeToActivate ? swiped : corner && elapsed>=s.holdMs;
-        const bool disable=corner && (elapsed>=s.exitHoldMs || shortTap);
-        if (previous==Corner && (on ? disable : enable)) {
+        if (toggle || (previous==Corner && on && inCorner && shortTap)) {
             on = !on;
             return {on ? Gesture::Enabled : Gesture::Disabled};
         }
@@ -197,10 +198,10 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         start = ms;
         startX=x;
         startY=y;
-        swiped=false;
+        swipe=Swipe::Waiting;
         tapCandidate=on;
         remainder = 0;
-        if (corner) phase = Corner;
+        if (inCorner) phase = Corner;
 
         else if (2*r > s.diameter) phase = Outside;
         else if (2*r < s.center) phase = Center;
@@ -210,21 +211,23 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
             return {};
         }
     }
-    if (phase==Corner && !on && s.swipeToActivate) {
-        // Absolute pad units. Require a stationary start, then a down-left diagonal.
+    if (phase==Corner && s.swipeToActivate) {
+        // Both directions use the same delay before motion. A stationary
+        // exit still has its own timer. Distances are absolute pad units.
         const int dx=startX-x,dy=y-startY;
-        constexpr int jitter=60, distance=200;
-        if (ms-start<s.holdMs) {
-            if (!corner || std::abs(dx)>jitter || std::abs(dy)>jitter) phase=Ignore;
-        } else if (dx < -jitter || dy < -jitter ||
-                   (std::max(dx,dy)>=distance && std::max(dx,dy)>3*std::min(dx,dy))) {
+        constexpr int drift=120, distance=200;
+        if (std::abs(dx)<=drift && std::abs(dy)<=drift) {
+            if (swipe!=Swipe::Waiting) phase=Ignore; // returned to origin
+        } else if (ms-start<s.holdMs || dx < -drift || dy < -drift) {
             phase=Ignore;
-        } else {
-            swiped=dx>=distance && dy>=distance && std::max(dx,dy)<=2*std::min(dx,dy);
+        } else if (swipe!=Swipe::Ready) {
+            // Allow a curved approach and keep a completed diagonal through lift.
+            const bool diagonal=dx>=distance && dy>=distance && std::max(dx,dy)<=2*std::min(dx,dy);
+            swipe=diagonal ? Swipe::Ready : Swipe::Moving;
         }
         return {};
     }
-    if ((phase == Corner && !corner) || (phase == Center && 2*r >= s.center))
+    if ((phase == Corner && !inCorner) || (phase == Center && 2*r >= s.center))
         phase = Ignore;
     if (phase != Ring) return {};
     if (2*r < s.center || 2*r > s.diameter) {

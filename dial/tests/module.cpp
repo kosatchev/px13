@@ -1,5 +1,6 @@
 #include <QComboBox>
 #include <QCheckBox>
+#include <QLabel>
 #include <QSlider>
 #include <QTabWidget>
 #include <KPluginFactory>
@@ -49,6 +50,8 @@ int main(int argc, char **argv)
     auto *enabled=page->findChild<QCheckBox *>("enabled");
     auto *login=page->findChild<QCheckBox *>("autoStart");
     if (!enabled || !login || enabled->isChecked() || login->isEnabled()) return 14;
+    auto *status=page->findChild<QLabel *>("dialStatus");
+    if (!status || !status->text().contains("DialPad выключен")) return 37;
     auto *logging=page->findChild<QCheckBox *>("logging");
     if (!logging || logging->isChecked()) return 20;
     logging->click();
@@ -66,6 +69,7 @@ int main(int argc, char **argv)
     module->defaults();
     if (logging->isChecked() || !module->needsSave() || !QFile::exists(marker)) return 31;
     enabled->setChecked(true);
+    if (!status->text().contains("Применить") || !status->text().contains("включить DialPad")) return 38;
     activation->setCurrentIndex(1);
     delay->setValue(350);
     if (exitDelay->value()!=1000) return 33;
@@ -92,7 +96,9 @@ int main(int argc, char **argv)
     if (!module->needsSave()) return 6;
     module->save();
     if (module->needsSave() || QFile::exists(marker)) return 7;
+    if (!status->text().contains("Устройство не используется")) return 39;
     module->defaults();
+    if (!status->text().contains("выключить DialPad")) return 40;
     if (activation->currentIndex()!=0 || delay->value()!=1000) return 34;
     if (exitArea->currentIndex()!=0 || !shortTap->isEnabled()) return 26;
     if (enabled->isChecked() || login->isChecked()) return 16;
@@ -102,4 +108,9 @@ int main(int argc, char **argv)
     if (exitArea->currentIndex()!=2 || shortTap->isEnabled() || shortTap->currentIndex()!=oldAction) return 27;
     if (!enabled->isChecked() || !login->isChecked()) return 17;
     if (module->needsSave() || step->value()!=30 || light->isChecked() || tap->currentIndex()!=4) return 9;
+    enabled->setChecked(false);
+    module->save();
+    module->load();
+    if (!login->isChecked() || login->isEnabled() || enabled->isChecked() ||
+        !status->text().contains("DialPad выключен") || module->needsSave()) return 41;
 }

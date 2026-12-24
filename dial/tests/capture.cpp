@@ -70,6 +70,38 @@ int main() {
         CHECK(hold.frame(0,0,false,false,2750) && !hold.active());
         CHECK(device.grabs.size()==2 && device.lights.size()==8 && device.keys.empty());
     }
+    for (auto area:{ExitArea::Corner,ExitArea::Anywhere,ExitArea::Outside}) {
+        for (bool light:{true,false}) {
+            auto cfg=s;
+            cfg.exitArea=area;
+            cfg.swipeToActivate=true;
+            cfg.holdMs=350;
+            cfg.light=light;
+            Device dev;
+            Capture pad(dev,cfg);
+            for (int i=0;i<20;++i) {
+                const int t=i*2000;
+                const bool wasActive=i%2!=0;
+                // Too early, then a completed diagonal deliberately reversed.
+                CHECK(pad.frame(3800,100,true,false,t));
+                CHECK(pad.frame(3500,400,true,false,t+349));
+                CHECK(pad.frame(0,0,false,false,t+400) && pad.active()==wasActive);
+                CHECK(pad.frame(3800,100,true,false,t+500));
+                CHECK(pad.frame(3500,400,true,false,t+850));
+                CHECK(pad.frame(3800,100,true,false,t+900));
+                CHECK(pad.frame(0,0,false,false,t+950) && pad.active()==wasActive);
+                CHECK(pad.frame(3800,100,true,false,t+1000));
+                CHECK(pad.frame(3500,400,true,false,t+1350));
+                CHECK(pad.tick(t+1360) && pad.active()==wasActive);
+                CHECK(dev.grabs.size()==size_t(i));
+                if (light) CHECK(!dev.lights.empty() && dev.lights.back()[3]==!wasActive);
+                else CHECK(dev.lights.empty());
+                CHECK(pad.frame(0,0,false,false,t+1400) && pad.active()!=wasActive);
+                CHECK(dev.grabs.size()==size_t(i+1) && dev.grabs.back()==pad.active());
+                CHECK(dev.keys.empty());
+            }
+        }
+    }
     auto valid=Wire::encode(s);
     CHECK(Wire::decode(valid)==s);
     CHECK(!Wire::decode(valid,sizeof(valid)-4) && !Wire::decode(valid,sizeof(valid)+4));
@@ -103,6 +135,14 @@ int main() {
         CHECK(pad.frame(3400,500,true,true,1810));
         CHECK(pad.frame(0,0,false,false,1860) && !pad.active());
         CHECK(dev.keys.empty() && dev.grabs.size()==2);
+        CHECK(pad.frame(3800,100,true,false,2000));
+        CHECK(pad.frame(3500,400,true,false,2350));
+        CHECK(pad.frame(0,0,false,false,2400) && pad.active());
+        CHECK(pad.frame(3800,100,true,false,2500));
+        CHECK(pad.tick(3499) && dev.lights.back()[3]==1);
+        CHECK(pad.tick(3500) && dev.lights.back()[3]==0 && pad.active());
+        CHECK(pad.frame(0,0,false,false,3501) && !pad.active());
+        CHECK(dev.keys.empty() && dev.grabs.size()==4);
     }
     {
         auto cfg=s;
