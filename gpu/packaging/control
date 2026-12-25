@@ -1,5 +1,5 @@
 Package: px13-gpu
-Version: 0.2.5
+Version: 0.2.6
 Architecture: amd64
 Section: admin
 Priority: optional
