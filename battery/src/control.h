@@ -40,11 +40,13 @@ template<class IO> struct Controller {
     IO &io;
     static void quiet(const char *,...) {}
     void (*log)(const char *,...) __attribute__((format(printf,1,2))) = quiet;
-    void change(int goal,int before,bool force=false) {
+    void change(int goal,int before,bool force=false,bool prepare=false) {
         log("stage=change before=%d target=%d action=%s",before,goal,
             !force && goal==before ? "unchanged" : "write");
         if (!force && goal==before) return;
         require(io.threshold()==before,"Порог изменён извне. Обновите страницу");
+        // Only a verified write may enable reapplication after sleep.
+        if (prepare) io.prepareFull();
         io.writeThreshold(goal);
         io.settle();
         const int actual=io.threshold();
@@ -56,7 +58,7 @@ template<class IO> struct Controller {
     bool externalLimit(int value) {
         if (value>=50) return false;
         require(io.threshold()==value,"Порог изменён извне. Обновите страницу");
-        if (io.isFull()) io.markFull(false);
+        if (io.isFull() || io.pending()) io.markFull(false);
         log("stage=conflict BAT0=%d action=external-out-of-range",value);
         return true;
     }
@@ -78,6 +80,7 @@ template<class IO> struct Controller {
         const bool full=io.isFull();
         log("stage=restore temporary_full=%d",int(full));
         change(full ? 100 : c.limit,current,resume);
+        if (!full && io.pending()) io.markFull(false);
     }
     void save(Config next,Config expected) {
         next.encode();
@@ -108,17 +111,20 @@ template<class IO> struct Controller {
         require(full || c.enabled,"Нет включённого порога для восстановления");
         io.identify();
         const int old=io.threshold();
-        const bool previous=io.isFull();
         const bool temporary=full && c.enabled && c.limit!=100;
-        // Mark before writing so even a process interruption cannot persist our 100%.
-        if (temporary) io.markFull(true);
+        // Pending protects against importing our own write after interruption.
+        // It never authorizes writing 100% on the next wake.
         try {
-            change(full ? 100 : c.limit,old);
+            change(full ? 100 : c.limit,old,false,temporary);
         } catch (...) {
-            if (temporary && io.threshold()!=100) io.markFull(previous);
+            // A confirmed refusal must not suppress a later explicit KDE 100%.
+            // If readback is unavailable, retain only the import guard.
+            try {
+                if (temporary && io.pending() && io.threshold()!=100) io.markFull(false);
+            } catch (...) { log("stage=temporary action=unconfirmed"); }
             throw;
         }
-        if (!temporary) io.markFull(false);
+        io.markFull(temporary);
     }
     // Called only for a write event, never for a startup or a device enumeration.
     void importWrite() {
@@ -127,7 +133,7 @@ template<class IO> struct Controller {
         io.identify();
         int value=io.threshold();
         if (externalLimit(value)) return;
-        if (value==100 && io.isFull()) {
+        if (value==100 && (io.isFull() || io.pending())) {
             log("stage=watch saved=%d BAT0=100 action=keep-temporary",c.limit);
             return;
         }
@@ -140,7 +146,7 @@ template<class IO> struct Controller {
         } else {
             log("stage=watch saved=%d BAT0=%d action=unchanged",c.limit,value);
         }
-        if (io.isFull()) io.markFull(false);
+        if (io.isFull() || io.pending()) io.markFull(false);
     }
 };
 }

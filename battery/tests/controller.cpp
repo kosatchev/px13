@@ -10,8 +10,11 @@ template<class F> void reject(F fn) {
 struct Fake {
     Config saved;
     bool full=false;
+    bool preparing=false;
+    bool pending() const {return preparing;}
+    void prepareFull() {preparing=true;}
     bool isFull() const {return full;}
-    void markFull(bool value) {full=value;}
+    void markFull(bool value) {preparing=false;full=value;}
     int now=100,writes=0,waits=0,reads=0,delay=0;
     bool broken=false,refuse=false,mismatch=false,storeFail=false,other=false,foreign=false;
     void identify() {require(!foreign,"DMI");}
@@ -30,7 +33,41 @@ struct Fake {
         if (!mismatch) now=v;
     }
 };
+struct Outage : Fake {
+    int failRead=0;
+    int threshold() {
+        if (failRead && reads+1>=failRead) throw std::runtime_error("BAT0 unavailable");
+        return Fake::threshold();
+    }
+};
 int main(){
+    for (int failRead:{2,3}) {
+        Outage device;
+        device.saved={true,80};
+        device.now=80;
+        device.failRead=failRead;
+        Controller<Outage> ctrl{device};
+        reject([&]{ctrl.temporary(true,device.saved);});
+        CHECK(!device.full && device.writes==failRead-2);
+        CHECK(device.pending()==(failRead==3));
+        device.failRead=0;
+        ctrl.importWrite();
+        CHECK(device.saved.limit==80);
+        ctrl.boot(true);
+        CHECK(device.now==80 && !device.pending() && !device.full);
+    }
+    {
+        Fake bat;
+        bat.saved={true,80};
+        bat.now=80;
+        bat.refuse=true;
+        Controller<Fake> ctrl{bat};
+        reject([&]{ctrl.temporary(true,bat.saved);});
+        CHECK(!bat.pending() && !bat.full);
+        bat.now=100;
+        ctrl.importWrite();
+        CHECK(bat.saved.limit==100);
+    }
     for (auto value:{"on 0","on 49","on 101","enabled 80","on 080","on 80 ","on 101","off -1","on 80\non 85",""})
         reject([&]{ Config::parse(value); });
     for (int n:{50,72,80,85,98,100}) {

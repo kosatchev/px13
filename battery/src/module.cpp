@@ -69,8 +69,11 @@ struct Sample {
     fs::path file;
     int current=100;
     bool temporary=false;
+    bool preparing=false;
+    bool pending() const {return preparing;}
+    void prepareFull() {preparing=true;}
     bool isFull() const {return temporary;}
-    void markFull(bool v) {temporary=v;}
+    void markFull(bool v) {preparing=false;temporary=v;}
     Config load() const { return readConfig(file); }
     void store(Config c) { saveConfig(file,c); }
     void identify() const {}

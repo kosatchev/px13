@@ -22,6 +22,7 @@ inline const fs::path dmi="/sys/class/dmi/id";
 inline constexpr char lockPath[]="/run/px13-battery.lock";
 inline const fs::path fullPath="/run/px13-battery.full";
 #endif
+inline const fs::path pendingPath=fullPath.string()+".pending";
 inline const std::string syncPath=std::string(lockPath)+".sync";
 inline const fs::path thresholdPath=bat/"charge_control_end_threshold";
 
@@ -52,10 +53,19 @@ inline void saveConfig(const fs::path &path,Config config) {
 
 struct Device {
     bool isFull() const { return fs::exists(fullPath); }
+    bool pending() const { return fs::exists(pendingPath); }
+    void prepareFull() {
+        int fd=open(pendingPath.c_str(),O_CREAT|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0644);
+        require(fd>=0 && close(fd)==0,"Не удалось подготовить временную зарядку");
+    }
     void markFull(bool full) {
-        if (!full) { fs::remove(fullPath); return; }
-        int fd=open(fullPath.c_str(),O_CREAT|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0644);
-        require(fd>=0 && close(fd)==0,"Не удалось отметить временную зарядку");
+        if (full) {
+            if (!pending()) prepareFull();
+            fs::rename(pendingPath,fullPath);
+        } else {
+            fs::remove(fullPath);
+            fs::remove(pendingPath);
+        }
     }
     Config load() const { return readConfig(configPath); }
     void store(Config c) { saveConfig(configPath,c); }
