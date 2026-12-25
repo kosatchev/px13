@@ -42,6 +42,12 @@ start_watch
 "$ctl" resume
 test "$(cat "$limit")" = 100
 grep -qx 'on 77' config/battery.conf
+echo 45 > "$limit"
+wait_for "PX13: BAT0 op=watch stage=conflict BAT0=45 action=external-out-of-range" log
+test ! -e temporary-full
+"$ctl" resume
+test "$(cat "$limit")" = 45
+grep -qx 'on 77' config/battery.conf
 echo 92 > "$limit"
 wait_for 'on 92' config/battery.conf
 test ! -f temporary-full

@@ -66,6 +66,12 @@ echo 100 > "$limit"
 grep -Fq 'op=boot stage=config enabled=0 saved=85' disabled.log
 ! grep -q 'stage=change' disabled.log
 state 100 "off 85"
+echo 'on 85' > config/battery.conf
+: > "$limit"
+reject boot 2>unconfirmed.log
+grep -q 'BAT0.*не подтверждён' unconfirmed.log
+test ! -s "$limit"
+echo 100 > "$limit"
 echo bad > config/battery.conf
 reject boot 2>failed.log
 grep -Fq 'op=boot stage=error' failed.log

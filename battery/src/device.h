@@ -68,7 +68,10 @@ struct Device {
         require(ready(),"BAT0 не предоставляет порог зарядки");
         require(readLine(bat/"type")=="Battery" && readLine(bat/"present")=="1",
                 "Не удалось подтвердить наличие BAT0");
-        return percent(readLine(thresholdPath));
+        try { return percent(readLine(thresholdPath)); }
+        catch (const std::runtime_error &) {
+            throw std::runtime_error("BAT0 доступна, но порог не подтверждён. Проверьте журнал драйвера PX13 и повторите чтение");
+        }
     }
     void settle() const { usleep(250000); }
     void writeThreshold(int value) {

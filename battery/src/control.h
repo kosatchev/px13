@@ -51,6 +51,15 @@ template<class IO> struct Controller {
         log("stage=readback target=%d BAT0=%d",goal,actual);
         require(actual==goal,"Драйвер не подтвердил порог. Проверьте текущее значение");
     }
+    // A lower external limit cannot be stored in this UI. Do not silently
+    // replace it on wake, even if the resume hook runs before inotify.
+    bool externalLimit(int value) {
+        if (value>=50) return false;
+        require(io.threshold()==value,"Порог изменён извне. Обновите страницу");
+        if (io.isFull()) io.markFull(false);
+        log("stage=conflict BAT0=%d action=external-out-of-range",value);
+        return true;
+    }
     void boot(bool resume=false) {
         Config c=io.load();
         log("stage=config enabled=%d saved=%d",int(c.enabled),c.limit);
@@ -60,9 +69,11 @@ template<class IO> struct Controller {
         require(io.ready(),"BAT0 не предоставила управление зарядкой за 10 секунд");
         io.settle();
         // /run is cleared by a reboot, but survives suspend and service restarts.
+        const int current=io.threshold();
+        if (externalLimit(current)) return;
         const bool full=io.isFull();
         log("stage=restore temporary_full=%d",int(full));
-        change(full ? 100 : c.limit,io.threshold(),resume);
+        change(full ? 100 : c.limit,current,resume);
     }
     void save(Config next,Config expected) {
         next.encode();
@@ -111,6 +122,7 @@ template<class IO> struct Controller {
         if (!c.enabled) return;
         io.identify();
         int value=io.threshold();
+        if (externalLimit(value)) return;
         if (value==100 && io.isFull()) {
             log("stage=watch saved=%d BAT0=100 action=keep-temporary",c.limit);
             return;

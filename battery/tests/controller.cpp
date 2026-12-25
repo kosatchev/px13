@@ -67,6 +67,21 @@ int main(){
         t.temporary(true,f.saved);
         CHECK(f.now==100 && !f.saved.enabled);
     }
+    for (int external:{0,1,45,49}) {
+        Fake device;
+        device.saved={true,80};
+        device.full=true;
+        device.now=external;
+        Controller<Fake> ctrl{device};
+        ctrl.importWrite();
+        CHECK(!device.full && device.saved.limit==80);
+        device.full=true; // resume can win the race with the watcher
+        ctrl.boot(true);
+        CHECK(!device.full && !device.writes && device.now==external);
+        device.now=85;
+        ctrl.importWrite();
+        CHECK(device.saved.limit==85);
+    }
     Fake f;
     Controller<Fake> t{f};
     Config c{true,80};

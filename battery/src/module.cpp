@@ -93,6 +93,7 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
     QButtonGroup *levels;
     QSpinBox *limit;
     QLabel *capacity,*threshold,*hint,*result;
+    QString readError;
     Gauge *gauge;
     QPushButton *full,*restore;
     QTimer ticker;
@@ -110,7 +111,9 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
         restore->setVisible(saved.enabled && saved.limit!=100);
         restore->setEnabled(ready && saved.enabled && current!=saved.limit);
         if (!valid) hint->setText("Проверьте файл настройки. Автоматическая запись пропущена.");
-        else if (current<0) hint->setText("Порог BAT0 недоступен. Проверьте поддержку управления зарядкой.");
+        else if (current<0) hint->setText(readError.isEmpty() ? QString("Порог BAT0 недоступен.") : readError);
+        else if (current<50 && draft==saved && saved.enabled)
+            hint->setText("Внешний порог ниже 50%. Автоматическое восстановление пропущено. Выберите допустимый порог или верните сохранённый.");
         else if (draft!=saved)
             hint->setText(draft.enabled ? QString("«Применить» установит %1% сейчас, при загрузке и после сна.").arg(draft.limit)
                 : "Синхронизация и восстановление отключатся. Чтобы снять текущий порог, установите 100%.");
@@ -142,6 +145,7 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
         int level=-1;
         QString state;
         current=-1;
+        readError.clear();
 #ifdef PX13_LOCAL
         level=67;
         state="Заряжается · имитация";
@@ -154,7 +158,7 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
             state=text=="Charging" ? "Заряжается" : text=="Full" ? "Заряжена" :
                   text=="Discharging" ? "Разряжается" : text=="Not charging" ? "Не заряжается" : "Статус неизвестен";
             current=device.threshold();
-        } catch (const std::exception &) {}
+        } catch (const std::exception &e) {readError=QString::fromUtf8(e.what());}
 #endif
         capacity->setText(level<0 ? "Нет данных BAT0" : QString("%1%  ·  %2").arg(level).arg(state));
         gauge->display(level,current);
