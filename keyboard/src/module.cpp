@@ -145,6 +145,7 @@ class Q_DECL_HIDDEN KeyboardModule final : public KCModule {
     Presets saved, draft, stored;
     bool mismatch=false, forceSteps=false;
 #ifdef PX13_SYSTEM
+    QString expectedLive,expectedDisk;
     QWidget *conflict;
     QLabel *difference;
     QPushButton *restore;
@@ -463,13 +464,19 @@ public:
 #endif
         QFile profile(file);
         const bool exists=profile.exists();
-        const auto lines=profile.open(QIODevice::ReadOnly) ? profile.read(331).split('\n') : QList<QByteArray>{};
+        const bool readable=profile.open(QIODevice::ReadOnly);
+        const auto raw=readable ? profile.read(331) : QByteArray{};
+        expectedDisk=!exists ? "-" : readable && profile.error()==QFileDevice::NoError ?
+            QString::fromLatin1("x"+raw.toHex()) : QString{};
+        const auto lines=raw.split('\n');
         const int chosen=lines.value(1).toInt();
         stored=Presets{};
         const bool valid=!exists || (lines.size()==3 && lines.last().isEmpty() && profile.atEnd() &&
             readSteps(lines.first(),chosen,stored) && stored.selected==chosen);
         saved=valid ? stored : Presets{};
-        const bool active=input.open(QIODevice::ReadOnly) && readSteps(input.read(320).trimmed(),chosen,saved);
+        const auto live=input.open(QIODevice::ReadOnly) ? input.read(320).trimmed() : QByteArray{};
+        expectedLive=QString::fromLatin1(live);
+        const bool active=readSteps(live,chosen,saved);
         test->setEnabled(active);
         editor->setEnabled(active);
         forceSteps=false;
@@ -507,6 +514,7 @@ public:
         QStringList steps;
         for (int n:draft.values) steps << QString::number(n);
         const Presets pending=draft;
+        const QString csv=pending.factory ? QStringLiteral("factory") : steps.join(',');
         journal->freeze(true);
         auto *proc=new QProcess(QCoreApplication::instance());
         editor->setEnabled(false);
@@ -522,17 +530,21 @@ public:
             }
         });
         connect(proc,&QProcess::finished,proc,&QObject::deleteLater);
-        connect(proc,&QProcess::finished,this,[this,pending](int rc,QProcess::ExitStatus exit) {
+        connect(proc,&QProcess::finished,this,[this,pending,csv](int rc,QProcess::ExitStatus exit) {
             journal->freeze(false);
             if (exit==QProcess::NormalExit && !rc) journal->saveUser();
             eventLog(QString("Профиль Fn · %1 · уровней %2 · код сохранения %3")
                      .arg(pending.factory?"заводской":"пользовательский").arg(pending.values.size()).arg(rc),
                      exit!=QProcess::NormalExit || (rc!=0 && rc!=126));
             if (exit==QProcess::NormalExit && !rc) {
+                expectedLive=csv;
+                expectedDisk=QString::fromLatin1("x"+(csv+"\n"+QString::number(pending.selected)+"\n").toLatin1().toHex());
                 saved=stored=pending;
                 mismatch=forceSteps=false;
                 conflict->hide();
                 finish("Шаги Fn применены и сохранены.");
+            } else if (exit==QProcess::NormalExit && rc==7) {
+                finish("Уровни Fn или профиль изменились. Нажмите «Сбросить», чтобы перечитать список, и повторите изменение.");
             } else if (rc==126 || rc==127) {
                 finish("Доступ не предоставлен. Изменения не сохранены.");
             } else {
@@ -540,7 +552,7 @@ public:
             }
             refresh();
         });
-        request(proc,{"save",pending.factory ? QStringLiteral("factory") : steps.join(','),QString::number(pending.selected)});
+        request(proc,{"save",csv,QString::number(pending.selected),expectedLive,expectedDisk});
 #else
         const auto content=draft.encode();
         QSaveFile out(file);

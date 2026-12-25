@@ -79,6 +79,28 @@ static bool valid(const char *csv, const char *selected)
 	return false;
 }
 
+/* Compare the complete profile (including the selected level) under flock.
+ * A dash means the file did not exist when the editor opened. */
+static bool unchanged(const char *expected)
+{
+	static const char hex[] = "0123456789abcdef";
+	unsigned char bytes[331];
+	int fd = open(PROFILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+	if (fd < 0)
+		return errno == ENOENT && !strcmp(expected, "-");
+	struct stat st;
+	bool regular = !fstat(fd, &st) && S_ISREG(st.st_mode);
+	ssize_t n = regular ? read(fd, bytes, sizeof(bytes)) : -1;
+	close(fd);
+	if (n < 0 || n >= (ssize_t)sizeof(bytes) || n != st.st_size ||
+		expected[0] != 'x' || strlen(expected) != 1 + (size_t)n * 2)
+		return false;
+	for (ssize_t i = 0; i < n; ++i)
+		if (expected[1+2*i] != hex[bytes[i] >> 4] || expected[2+2*i] != hex[bytes[i] & 15])
+			return false;
+	return true;
+}
+
 static int save(const char *csv, const char *selected, const char *old)
 {
 	if (!valid(csv, selected))
@@ -91,7 +113,8 @@ static int save(const char *csv, const char *selected, const char *old)
 		     dprintf(fd, "%s\n%s\n", csv, selected) > 0 && !fsync(fd);
 	if (close(fd))
 		ready = false;
-	if (ready && write_checked(STEPS, csv) && !rename(tmp, PROFILE)) {
+	bool changing = strcmp(csv, old) != 0;
+	if (ready && (!changing || write_checked(STEPS, csv)) && !rename(tmp, PROFILE)) {
 		int dir = open(STATE, O_DIRECTORY | O_RDONLY);
 		if (dir < 0)
 			return 6;
@@ -100,7 +123,7 @@ static int save(const char *csv, const char *selected, const char *old)
 		return result ? 6 : 0;
 	}
 	unlink(tmp);
-	if (ready && !write_checked(STEPS, old))
+	if (ready && changing && !write_checked(STEPS, old))
 		return 6;
 	return 5;
 }
@@ -149,8 +172,11 @@ static int run(int argc, char **argv)
 	if (!read_value(LED "max_brightness", max, sizeof(max)) || strcmp(max, "255") ||
 	    !read_value(STEPS, old, sizeof(old)) || parse_steps(old, strlen(old), &checked))
 		return 2;
-	if (argc == 4 && !strcmp(argv[1], "save"))
+	if (argc == 6 && !strcmp(argv[1], "save")) {
+		if (strcmp(argv[4], old) || !unchanged(argv[5]))
+			return 7;
 		return save(argv[2], argv[3], old);
+	}
 	if (argc == 3 && !strcmp(argv[1], "trial"))
 		return trial(argv[2], false);
 	if (argc == 3 && !strcmp(argv[1], "trial-factory"))
@@ -174,7 +200,7 @@ int main(int argc, char **argv)
 	if (result && !geteuid()) {
 		openlog("px13-keyboard", LOG_PID, LOG_DAEMON);
 		syslog(LOG_ERR, "Keyboard backlight %s failed, code=%d",
-		       argc == 2 ? "restore" : argc == 4 ? "save" : "trial", result);
+		       argc == 2 ? "restore" : argc == 6 ? "save" : "trial", result);
 	}
 #endif
 	return result;

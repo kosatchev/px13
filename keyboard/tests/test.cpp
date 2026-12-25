@@ -126,6 +126,26 @@ int main(int argc, char **argv) {
         CHECK(read("led/px13_steps")=="12,67,100");
         CHECK(QFile::exists(marker) && logging->isChecked());
         CHECK(read("state/profile")=="12,67,100\n12\n");
+        // A second editor added 50% while this page was still open.
+        auto replaceFile=[](const char *name,const QByteArray &data) {
+            QFile f(name);
+            CHECK(f.open(QIODevice::WriteOnly|QIODevice::Truncate) && f.write(data)==data.size());
+        };
+        replaceFile("led/px13_steps","12,50,67,100");
+        replaceFile("state/profile","12,50,67,100\n12\n");
+        list->setCurrentRow(1);
+        module->save();
+        wait();
+        CHECK(module->needsSave() && read("led/px13_steps")=="12,50,67,100");
+        CHECK(read("state/profile")=="12,50,67,100\n12\n");
+        module->load();
+        CHECK(list->count()==4);
+        list->setCurrentRow(1);
+        remove->click();
+        list->setCurrentRow(0);
+        module->save();
+        wait();
+        CHECK(!module->needsSave() && read("state/profile")=="12,67,100\n12\n");
         auto resetDriver=[] {
             QFile f("led/px13_steps");
             CHECK(f.open(QIODevice::WriteOnly|QIODevice::Truncate) && f.write("factory")==7);
