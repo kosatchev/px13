@@ -205,7 +205,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     Preview *preview;
     QLabel *hint, *rate;
     QCheckBox *light, *enabled, *autoStart, *radial, *groups;
-    QComboBox *exitArea,*centerTap,*centerHold,*activation;
+    QComboBox *acceleration,*exitArea,*centerTap,*centerHold,*activation;
     QListWidget *order;
     QPushButton *up,*down;
     QComboBox *sector;
@@ -324,7 +324,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         if (!statusTimer.isActive()) statusTimer.start(1000);
         if (checking) return;
         auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,
-                                               !saved.apps.isEmpty() ? "ProfileStatus" : saved.extended() ? "InputStatus" : saved.menu ? "MenuStatus" : "Status");
+                                               (!saved.apps.isEmpty() || saved.acceleration>1) ? "ProfileStatus" : saved.extended() ? "InputStatus" : saved.menu ? "MenuStatus" : "Status");
         msg.setAutoStartService(false);
         checking=true;
         auto *call=new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg,800),this);
@@ -336,7 +336,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             using Wire::State;
             if (reply.isError()) {
                 authorize->setEnabled(false);
-                if ((saved.relay() || !saved.apps.isEmpty()) && reply.error().type()==QDBusError::UnknownMethod) {
+                if ((saved.relay() || !saved.apps.isEmpty() || saved.acceleration>1) && reply.error().type()==QDBusError::UnknownMethod) {
                     status->setText("Запущен старый агент. Выключите DialPad, нажмите «Применить», затем включите его снова.");
                     start->hide();
                     return;
@@ -404,6 +404,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             auto sequence=b.editor->keySequence();
             s.shortcuts[i]=sequence.isEmpty() ? 0 : sequence[0].toCombined();
         }
+        s.acceleration=1+acceleration->currentIndex();
         s.light=light->isChecked();
         s.enabled=enabled->isChecked();
         s.autoStart=autoStart->isChecked();
@@ -508,6 +509,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             b.control->setCurrentIndex(int(s.*b.member));
             b.editor->setKeySequence(s.shortcuts[i] ? QKeySequence(s.shortcuts[i]) : QKeySequence{});
         }
+        acceleration->setCurrentIndex(s.acceleration-1);
         light->setChecked(s.light);
         enabled->setChecked(s.enabled);
         autoStart->setChecked(s.autoStart);
@@ -758,6 +760,12 @@ public:
         gestures->addRow("Угол одного шага",row);
         rate=new QLabel;
         gestures->addRow(QString(),rate);
+        acceleration=new QComboBox;
+        acceleration->setObjectName("acceleration");
+        acceleration->addItems({"Выключено","До 2×","До 3×","До 4×"});
+        acceleration->setToolTip("При быстром вращении увеличивает шаг громкости, яркости и прокрутки.");
+        gestures->addRow("Ускорение вращения",acceleration);
+        connect(acceleration,&QComboBox::currentIndexChanged,this,[this]{refresh();});
         field(gestures,"Минимальное касание центра",&Settings::tapMs,0,1000,10," мс");
         duration=field(gestures,"Удержание центра",&Settings::longMs,100,5000,50," мс");
         auto *exitDelay=field(gestures,"Удержание угла для выхода",&Settings::exitHoldMs,100,5000,50," мс");

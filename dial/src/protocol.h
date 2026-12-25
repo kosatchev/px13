@@ -20,9 +20,11 @@ enum class State : uint8_t {
 using Profile=std::array<int32_t,19>;
 inline size_t bytes(const Profile &p) { return (p[0]>=4 ? 19 : 18)*sizeof(int32_t); }
 inline Profile encode(const Settings &s) {
-    return {s.perApp ? 6 : s.extended() ? 5 : s.menu ? 4 : 3,s.step,s.tapMs,s.holdMs,s.idleSec,s.x,s.y,s.diameter,s.center,s.longMs,
+    const bool v6=s.perApp || s.acceleration>1;
+    const int flags=int(s.swipeToActivate)|(int(s.perApp)<<1)|((s.acceleration-1)<<2);
+    return {v6 ? 6 : s.extended() ? 5 : s.menu ? 4 : 3,s.step,s.tapMs,s.holdMs,s.idleSec,s.x,s.y,s.diameter,s.center,s.longMs,
             int(s.clockwise),int(s.counter),int(s.tap),int(s.longTap),int(s.light),int(s.exitArea),
-            int(s.swipeToActivate)|(int(s.perApp)<<1),s.exitHoldMs,s.menu ? s.layout.encode() : (s.extended() || s.perApp) ? -1 : 0};
+            flags,s.exitHoldMs,s.menu ? s.layout.encode() : (s.extended() || v6) ? -1 : 0};
 }
 inline std::optional<Settings> decode(const Profile &p,size_t bytes) {
     // Sessions started before a package upgrade still send 15 or 16 words.
@@ -34,8 +36,11 @@ inline std::optional<Settings> decode(const Profile &p,size_t bytes) {
     Settings s;
     // Version 1 had no exit mode field and always exited on an outside touch.
     s.exitArea=p[0]>=2 ? ExitArea(p[15]) : ExitArea::Outside;
-    if (p[0]>=3 && (p[16]<0 || p[16]>3 || bool(p[16]&2)!=(p[0]==6))) return {};
-    s.perApp=p[0]==6;
+    if (p[0]>=3 && (p[16]<0 || p[16]>15 || (p[16]>1)!=(p[0]==6))) return {};
+    if (p[0]==6) {
+        s.perApp=p[16]&2;
+        s.acceleration=1+(p[16]>>2);
+    }
     s.menu=p[0]==4 || (p[0]>=5 && p[18]!=-1);
     if (s.menu && !s.layout.decode(p[18])) return {};
     s.swipeToActivate=p[0]>=3 && (p[16]&1);

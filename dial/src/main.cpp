@@ -30,7 +30,7 @@ int main(int argc, char **argv)
         return 2;
     }
     const auto s=Settings::load();
-    out << "PX13 DialPad 0.5.0 · " << s.step << "° · касание " << s.tapMs << " мс · удержание " << s.longMs
+    out << "PX13 DialPad 0.6.0 · " << s.step << "° · касание " << s.tapMs << " мс · удержание " << s.longMs
         << " мс · активация " << s.holdMs << " мс · таймер " << s.idleSec << " с\n"
         << "Центр (" << s.x << ", " << s.y << "), диаметры " << s.diameter << "/" << s.center
         << "\nПо часовой — " << actionName(s.clockwise) << "\nПротив часовой — " << actionName(s.counter)

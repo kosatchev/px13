@@ -191,6 +191,13 @@ int main(int argc, char **argv)
         if (!page->grab().save(QString::fromLocal8Bit(argv[2]).arg("keys"))) return 61;
     }
     module->defaults();
+    auto *acceleration=page->findChild<QComboBox *>("acceleration");
+    if (!acceleration || acceleration->currentIndex()!=0 || acceleration->count()!=4) return 66;
+    acceleration->setCurrentIndex(3);
+    module->save();
+    module->load();
+    if (acceleration->currentIndex()!=3 || module->needsSave()) return 67;
+    module->defaults();
     auto *profile=page->findChild<QComboBox *>("profile");
     auto *action=page->findChild<QComboBox *>("clockwise");
     page->findChild<QLineEdit *>("appId")->setText("Firefox.desktop");

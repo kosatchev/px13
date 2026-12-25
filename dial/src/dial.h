@@ -73,6 +73,7 @@ struct Settings {
     Settings forApp(const QString &id) const;
     uint requiredDevices() const;
     bool requiresDesktop() const;
+    int acceleration=1;
     int step = 45, tapMs = 20, holdMs = 1000, idleSec = 30;
     int x = 524, y = 492, diameter = 905, center = 358;
     int longMs = 600, exitHoldMs = 1000;
@@ -129,6 +130,16 @@ struct Event {
     Gesture gesture = Gesture::None;
     Action action = Action::None;
     int count = 1;
+    int factor=1;
+    Event scaled() const {
+        Event result=*this;
+        if ((gesture==Gesture::Clockwise || gesture==Gesture::Counter) && factor>1 && count<4 &&
+            (action==Action::Louder || action==Action::Quieter ||
+             (action>=Action::Brighter && action<=Action::ScrollRight)))
+            result.count=std::min(4,count*factor);
+        result.factor=1;
+        return result;
+    }
     QString text() const;
     int shortcut(const Settings &s) const {
         if (action!=Action::Shortcut) return 0;
@@ -182,4 +193,7 @@ private:
     int startX = 0, startY = 0;
     qint64 start = 0, last = 0;
     double angle = 0, remainder = 0;
+    int direction=0;
+    qint64 lastMove=0, lastStep=-1;
+    double travel=0;
 };

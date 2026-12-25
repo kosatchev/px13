@@ -13,7 +13,7 @@ QString configPath()
 }
 struct Field { const char *name; int Settings::*member; };
 constexpr Field fields[] = {
-    {"StepDegrees", &Settings::step}, {"TapMs", &Settings::tapMs},
+    {"Acceleration",&Settings::acceleration}, {"StepDegrees", &Settings::step}, {"TapMs", &Settings::tapMs},
     {"ActivationMs", &Settings::holdMs}, {"IdleSeconds", &Settings::idleSec},
     {"ExitHoldMs", &Settings::exitHoldMs},
     {"X", &Settings::x}, {"Y", &Settings::y},
@@ -77,7 +77,7 @@ bool Settings::valid() const
     for (auto b : bindings)
         if (this->*b.member < Action::None || this->*b.member >= Action::Count) return false;
     if (!apps.isEmpty() && !Profiles::valid(*this)) return false;
-    return scrollStep>=1 && scrollStep<=4 && layout.valid() && exitArea>=ExitArea::Outside && exitArea<ExitArea::Count &&
+    return acceleration>=1 && acceleration<=4 && scrollStep>=1 && scrollStep<=4 && layout.valid() && exitArea>=ExitArea::Outside && exitArea<ExitArea::Count &&
         step >= 5 && step <= 180 && tapMs >= 0 && tapMs <= 1000 &&
         longMs >= 100 && longMs <= 5000 && (!hasCenterHold() || longMs>tapMs) &&
         (!holdForMenu() || longMs>exitTapMaxMs) &&
@@ -224,6 +224,7 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         startY=y;
         swipe=Swipe::Waiting;
         tapCandidate=on && s.exitArea!=ExitArea::GestureOnly;
+        direction=0;
         remainder = 0;
         if (inCorner) phase = Corner;
 
@@ -260,6 +261,16 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
     }
     const double a=std::atan2(y-s.y,x-s.x)*180/std::numbers::pi;
     const double delta=std::remainder(a-angle,360.);
+    if (s.acceleration>1 && delta!=0) {
+        const int sign=delta>0 ? 1 : -1;
+        if (sign!=direction || ms-lastMove>=150 || ms<lastMove) {
+            lastStep=-1;
+            travel=0;
+        }
+        direction=sign;
+        travel+=std::abs(delta);
+        lastMove=ms;
+    }
     if (s.scrolls() && delta*remainder<0) remainder=0;
     remainder += delta;
     angle = a;
@@ -267,6 +278,16 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
     remainder -= steps*s.step;
     if (!steps) return {};
     tapCandidate=false;
-    return {steps>0 ? Gesture::Clockwise : Gesture::Counter,
-            steps>0 ? s.clockwise : s.counter,std::abs(steps)};
+    Event event{steps>0 ? Gesture::Clockwise : Gesture::Counter,
+                steps>0 ? s.clockwise : s.counter,std::abs(steps)};
+    if (s.acceleration>1) {
+        if (lastStep>=0 && ms>lastStep) {
+            const double speed=1000*travel/(ms-lastStep);
+            event.factor=std::min(s.acceleration,speed>=720 ? 4 : speed>=540 ? 3 : speed>=360 ? 2 : 1);
+        }
+        lastStep=ms;
+        travel=0;
+    }
+    // A menu can replace the binding. Scale only once its sector is known.
+    return s.menu ? event : event.scaled();
 }

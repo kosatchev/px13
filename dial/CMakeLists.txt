@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(px13dial VERSION 0.5.0 LANGUAGES CXX)
+project(px13dial VERSION 0.6.0 LANGUAGES CXX)
 include(../common/Journal.cmake)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -125,3 +125,11 @@ target_link_libraries(desktop-test PRIVATE desktop-actions)
 add_test(NAME desktop-actions COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/session.sh"
          $<TARGET_FILE:desktop-test> mock "${CMAKE_BINARY_DIR}")
 set_tests_properties(desktop-actions PROPERTIES TIMEOUT 10)
+
+add_executable(speed-test tests/speed.cpp)
+target_link_libraries(speed-test PRIVATE dial)
+add_test(NAME speed COMMAND speed-test)
+
+add_executable(dial-benchmark EXCLUDE_FROM_ALL tests/benchmark.cpp)
+target_link_libraries(dial-benchmark PRIVATE dial Qt6::DBus)
+add_dependencies(dial-benchmark session-fixture)

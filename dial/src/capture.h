@@ -88,8 +88,12 @@ public:
         }
         if (grabbed && !dial.active()) return stop();
         if (settings.relay() && Menu::input(event.gesture)) {
-            if (!relay || !relay(event)) return false;
+            auto raw=event;
             event=menu.consume(settings,event);
+            // Navigation uses the original step count. The agent gets the
+            // already scaled count for a continuous action such as scroll.
+            if (event.gesture!=Gesture::None) raw.count=event.count;
+            if (!relay || !relay(raw)) return false;
             if (menu.visible()) menuDeadline=ms+Menu::timeoutMs;
         }
         return output.send(event,dial.indicator(ms));

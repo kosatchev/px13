@@ -201,6 +201,9 @@ public:
     }
     ~Agent() override { closeSocket(); }
 public slots:
+#ifdef PX13_TEST
+    qlonglong OverlayPid() const { return overlay ? overlay->processId() : 0; }
+#endif
     int Status() const { return int(state); }
     int MenuStatus() const { return int(state); }
     int InputStatus() const { return int(state) | (int(portal.status())<<8); }

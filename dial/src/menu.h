@@ -81,7 +81,7 @@ public:
         case Item::Custom: e.action=right ? s.clockwise : s.counter; break;
         default: return {};
         }
-        return e;
+        return e.scaled();
     }
 };
 }
