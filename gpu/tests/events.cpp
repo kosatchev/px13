@@ -113,6 +113,7 @@ int main() {
     check(sd_event_source_set_time(d.timer,1));
     check(sd_event_run(d.loop,1000000));
     CHECK(!d.timer && !d.trial && !d.dev.r && d.dev.s==stock);
+    CHECK(d.inhibitor<0);
     verifyTrial(1500);
     d.dev.ac=false;
     d.refresh();
@@ -193,6 +194,33 @@ int main() {
     conflict=false;
     d.refresh();
     CHECK(d.dev.s.high==1500);
+    for (auto cmd:{"trial","save","event"}) {
+        d.dev.s=stock;
+        int previous=d.dev.writes;
+        std::string action=cmd;
+        bool rejected=false;
+        if (action=="event") d.refresh();
+        else {
+            try { d.apply(action,action=="trial" ? "1500" : encode(d.settings)); }
+            catch (const std::runtime_error &) {rejected=true;}
+            CHECK(rejected);
+        }
+        CHECK(d.dev.s==stock && d.dev.writes==previous && !d.timer && !d.dev.r);
+        d.refresh();
+        CHECK(d.dev.s==stock && d.dev.writes==previous && d.inhibitor<0);
+        d.apply("save",encode(d.settings));
+        CHECK(d.dev.s.high==1500 && d.inhibitor>=0);
+    }
+    d.dev.s.high=1800;
+    d.refresh();
+    CHECK(d.dev.s.high==1800 && !d.dev.r && d.inhibitor<0);
+    d.dev.s=stock;
+    d.refresh();
+    CHECK(d.dev.s==stock);
+    d.apply("save",encode(d.settings));
+    CHECK(d.dev.s.high==1500 && d.inhibitor>=0);
+    d.apply("save",encode(Config{}));
+    CHECK(d.inhibitor<0 && d.dev.s==stock);
     d.stop();
     CHECK(d.dev.s==stock);
     std::cout<<"PASS private sd-bus, profiles, sleep, battery, conflict, timer\n";

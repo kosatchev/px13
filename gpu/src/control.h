@@ -49,6 +49,7 @@ struct State {
 };
 inline const State stock{"auto",600,2900};
 enum Phase { starting, editing, active, resetting, automatic };
+struct OwnershipLost : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Record {
     std::string id;
     int limit;
@@ -71,7 +72,7 @@ template<class IO> struct Control {
                         (s==applied && r.phase!=starting && r.phase!=automatic);
         if (!expected) {
             io.clear();
-            throw std::runtime_error("Параметры GPU изменены извне. Управление остановлено");
+            throw OwnershipLost("Параметры GPU изменены извне. Управление остановлено");
         }
         // Cancel pending OD edits even if the driver still shows the old ceiling.
         if (r.phase!=automatic && r.phase!=starting) {
@@ -97,13 +98,13 @@ template<class IO> struct Control {
             const auto current=io.state();
             if (current==stock) {
                 io.clear();
-                throw std::runtime_error("Стороннее управление вернуло GPU в auto");
+                throw OwnershipLost("Стороннее управление вернуло GPU в auto");
             }
             if (prev->limit==cap && prev->id==io.id() &&
                 current==State{"manual",600,cap}) return;
         }
         release();
-        require(io.state()==stock,"GPU уже управляется другой программой");
+        if (io.state()!=stock) throw OwnershipLost("GPU уже управляется другой программой");
         Record r{io.id(),cap,starting};
         io.save(r);
         try {

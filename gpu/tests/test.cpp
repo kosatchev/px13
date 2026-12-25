@@ -71,5 +71,13 @@ int main(){
     n=io.writes;
     reject([&]{ctl.release();});
     CHECK(io.writes==n && io.s.high==1850);
+    for (auto phase:{starting,editing,active,resetting,automatic}) {
+        Fake interrupted;
+        interrupted.r=Record{interrupted.id(),1500,phase};
+        interrupted.s={"manual",600,phase==active || phase==resetting ? 1500 : 2900};
+        if (phase==editing) interrupted.staged=1500;
+        Control<Fake>{interrupted}.release();
+        CHECK(interrupted.s==stock && !interrupted.r && !interrupted.staged);
+    }
     std::cout<<"PASS profiles, manual, AC, limits, transaction failures, unplug, external changes\n";
 }

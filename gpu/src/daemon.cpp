@@ -92,11 +92,21 @@ template<class Hardware> struct Daemon {
     int trial=0, inhibitor=-1;
     Input last;
     std::string published;
-    bool sleeping=false;
+    bool sleeping=false,paused=false;
+    void uninhibit() {
+        if (inhibitor>=0) close(inhibitor);
+        inhibitor=-1;
+    }
+    void lost(const OwnershipLost &e) {
+        cancel();
+        uninhibit();
+        paused=true;
+        report(std::string(e.what())+". Автоматика приостановлена до применения настроек или пробы.",true);
+    }
     ~Daemon() {
         sd_device_monitor_unref(monitor);
         sd_event_source_unref(timer);
-        if (inhibitor>=0) close(inhibitor);
+        uninhibit();
         sd_bus_flush_close_unref(bus);
         sd_event_unref(loop);
     }
@@ -115,9 +125,11 @@ template<class Hardware> struct Daemon {
     void stop() {
         cancel();
         control.release();
+        uninhibit();
     }
     void fault(const char *text,bool error=true) noexcept {
         try { stop(); report(text,error); }
+        catch (const OwnershipLost &e) { lost(e); }
         catch (const std::exception &e) { report(std::string("Ошибка возврата: ")+e.what(),true); }
     }
     void inhibit() {
@@ -174,6 +186,7 @@ template<class Hardware> struct Daemon {
             inhibit();
         }
         control.set(cap,ac);
+        if (!cap) uninhibit();
         if (cap && !dev.load()) {
             cancel();
             throw std::runtime_error("Источник питания изменился");
@@ -183,7 +196,10 @@ template<class Hardware> struct Daemon {
                (cap ? std::to_string(cap)+" МГц" : "штатное управление"));
     }
     void refresh() noexcept {
-        try { sync(); } catch (const std::exception &e) { fault(e.what()); }
+        if (paused) return;
+        try { sync(); }
+        catch (const OwnershipLost &e) { lost(e); }
+        catch (const std::exception &e) { fault(e.what()); }
     }
     static int timeout(sd_event_source *,uint64_t,void *ctx) {
         auto &d=*static_cast<Daemon*>(ctx);
@@ -208,7 +224,9 @@ template<class Hardware> struct Daemon {
             try {
                 check(sd_event_add_time_relative(loop,&timer,CLOCK_BOOTTIME,60000000,10000,timeout,this));
                 sync(cmd=="trial");
-            } catch (...) { cancel(); refresh(); throw; }
+                paused=false;
+            } catch (const OwnershipLost &e) { lost(e); throw; }
+            catch (...) { cancel(); if (paused) stop(); else refresh(); throw; }
         } else {
             require(cmd=="save","Неизвестное действие");
             auto next=decode(value);
@@ -218,10 +236,15 @@ template<class Hardware> struct Daemon {
             try {
                 sync();
                 atomicFile(configFile,encode(settings));
+                paused=false;
                 if (px13::enabledAt(loggingPath)) std::cerr<<"event=profile-saved "<<encode(settings);
+            } catch (const OwnershipLost &e) {
+                settings=before;
+                lost(e);
+                throw;
             } catch (...) {
                 settings=before;
-                refresh();
+                if (paused) stop(); else refresh();
                 throw;
             }
         }
@@ -273,8 +296,7 @@ template<class Hardware> struct Daemon {
         const char *name,*old,*next;
         if (sd_bus_message_read(msg,"sss",&name,&old,&next)<=0) return 0;
         if (!strcmp(name,login)) {
-            if (d.inhibitor>=0) close(d.inhibitor);
-            d.inhibitor=-1;
+            d.uninhibit();
         }
         if (*old) d.fault("Сервис питания перезапущен");
         if (*next) d.refresh();
@@ -287,8 +309,7 @@ template<class Hardware> struct Daemon {
         d.sleeping=going;
         if (going) {
             d.fault("Сон · управление приостановлено",false);
-            if (d.inhibitor>=0) close(d.inhibitor);
-            d.inhibitor=-1;
+            d.uninhibit();
         } else {
             if (px13::enabledAt(loggingPath)) std::cerr<<"event=resume\n";
             d.refresh();
@@ -299,7 +320,7 @@ template<class Hardware> struct Daemon {
         return sd_event_exit(static_cast<Daemon*>(ctx)->loop,0);
     }
     int run() {
-        control.release();
+        try {control.release();} catch (const OwnershipLost &e) {lost(e);}
         settings=config();
         sigset_t mask;
         sigemptyset(&mask);
