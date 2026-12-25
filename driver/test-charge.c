@@ -78,6 +78,7 @@ static int asus_wmi_set_devstate(int id, int value, u32 *rv)
 	return mock.error == 5 ? -EIO : 0;
 }
 static void msleep(int ms) { assert(ms == 250); }
+static int charge_end_threshold;
 #include "battery.h"
 
 static void reset(int raw)
@@ -85,6 +86,7 @@ static void reset(int raw)
 	logbuf[0] = 0;
 	mock = (typeof(mock)){ .bytes = {raw, raw, raw & 127}, .ack = 1,
 			       .match = true, .method = true };
+	charge_end_threshold = 0;
 	px13_charge = true;
 	px13_charge_verified = false;
 }
@@ -132,12 +134,26 @@ int main(void)
 			assert(mock.reads == 3);
 		}
 	}
-	for (int i = 0; i < 4; i++) {
+	/* Either registration order must leave just the verified BAT0 write. */
+	reset(0xd5);
+	assert(px13_boot_limit(false) == -ENODATA);
+	assert(!mock.writes && !mock.reads && !px13_charge_verified);
+	charge_end_threshold = px13_boot_limit(true);
+	assert(charge_end_threshold == 85 && mock.writes == 1 && mock.last == 85);
+	assert(px13_boot_limit(false) == 85);
+	charge_end_threshold = 77; /* A subsequent sysfs change. */
+	assert(px13_boot_limit(false) == 77 && mock.writes == 1 && mock.reads == 3);
+	charge_end_threshold = -EIO;
+	assert(px13_boot_limit(false) == -EIO && mock.writes == 1);
+	px13_charge_verified = false; /* BAT0 removed. */
+	assert(px13_boot_limit(false) == -ENODATA && mock.writes == 1);
+	for (int i = 0; i < 3; i++) {
 		reset(0xd0);
 		px13_charge = i != 0;
 		mock.method = i != 1;
 		mock.match = i != 2;
-		assert(px13_boot_limit(i != 3) == 100 && !mock.reads);
+		assert(px13_boot_limit(true) == 100 && !mock.reads);
+		assert(px13_boot_limit(false) == 100 && mock.writes == 2 && !mock.reads);
 	}
 	for (int error = 1; error <= 4; error++) {
 		reset(0xd0);

@@ -108,6 +108,16 @@ static int px13_boot_limit(bool bat0)
 	const char *reason;
 	u32 rv = 0;
 
+	/* RSOC and its cache are shared. Registering another battery must
+	 * neither reset BAT0 nor consume the firmware's saved value first.
+	 * The battery hook serializes registration with sysfs writes.
+	 */
+	if (!bat0 && px13_charge) {
+		if (px13_charge_verified)
+			return charge_end_threshold;
+		if (px13_controller(&ec) && acpi_has_method(ec, "REBC"))
+			return -ENODATA;
+	}
 	if (bat0)
 		px13_charge_verified = false;
 	if (!bat0)

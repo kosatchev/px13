@@ -9,7 +9,7 @@
 +	acpi_handle px_ec;
 +	bool px_enabled, px_fault, px_changed;
 +	int px_initial, px_last;
-@@ -1538,0 +1546,3 @@
+@@ -1540,0 +1548,3 @@
 +#include "firmware.h"
 +#include "battery.h"
 +
