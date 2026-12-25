@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ulimit -c 0
 export DBUS_SYSTEM_BUS_ADDRESS=disabled: DBUS_SESSION_BUS_ADDRESS=disabled:
+bash common/versions.sh
 bash benchmarks/test.sh
 bash driver/package.sh
 bash keyboard/packaging/build.sh

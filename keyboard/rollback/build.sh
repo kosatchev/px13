@@ -5,7 +5,8 @@ umask 022
 mkdir -p ../build/tmp ../../dist
 export TMPDIR="$PWD/../build/tmp"
 stage=$(mktemp -d "$TMPDIR/kit.XXXXXX")
-name=px13-driver-rollback-0.1.0-3-r2
+source ../../common/versions.sh
+name=px13-driver-rollback-$(px13_version driver)-r1
 mkdir "$stage/$name"
 cp README.md rollback.sh "$stage/$name/"
 if [[ -f ../../dist/$name.tar.gz ]]; then

@@ -8,7 +8,8 @@ bash build.sh package
 bash check-abi.sh
 name=px13-driver
 version=$(sed -n 's/^Version: //p' packaging/control)
-[[ $version == 0.1.0-3 ]]
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]
+if grep -aFq '/home/' build/module/asus-wmi.ko; then echo 'Private path in module' >&2; exit 1; fi
 deb="${name}_${version}_amd64.deb"
 stage=$(mktemp -d "$PWD/build/deb.XXXXXX")
 root="$stage/root"

@@ -22,7 +22,8 @@ install -m 0644 packaging/px13-battery*.service "$root/usr/lib/systemd/system/"
 install -m 0644 ../common/settings-px13.desktop "$root/usr/share/px13-battery/"
 install -m 0644 README.md LOGGING.md log.sh "$root/usr/share/doc/px13-battery/"
 install -m 0644 ../driver/upstream/GPL-2.0 "$root/usr/share/doc/px13-battery/copyright"
-deb=px13-battery_0.1.6_amd64.deb
+source ../common/versions.sh
+deb="px13-battery_$(px13_version battery)_amd64.deb"
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"

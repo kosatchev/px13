@@ -28,7 +28,8 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
     QT_QPA_PLATFORM=offscreen build/keyboard-test "$PWD/build/kcm_px13_mock.so" --mock
 )
 name=px13-keyboard
-version=0.2.3
+version=$(sed -n 's/^Version: //p' packaging/control)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]
 stage=$(mktemp -d "$PWD/build/deb.XXXXXX")
 root="$stage/root"
 plugins="usr/lib/x86_64-linux-gnu/qt6/plugins/plasma/kcms/systemsettings_qwidgets"

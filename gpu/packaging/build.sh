@@ -35,8 +35,10 @@ grep -aFq '/usr/bin/pkexec' "$root/$plugin/kcm_px13_gpu.so"
 if grep -aEq "gpu-local.conf|mockPower|mockProfile|test-config|skip-write" "$root/$plugin/kcm_px13_gpu.so"; then exit 1; fi
 if grep -aFir 'python' "$root" >/dev/null; then exit 1; fi
 (cd "$root" && find ./usr -type f | sort) > "$stage/gpu.list"
-for sibling in keyboard battery; do
-    package="../dist/px13-${sibling}_0.1.1_amd64.deb"
+if grep -aFq '/home/' "$root/usr/libexec/px13-gpud"; then echo 'Private path in gpud' >&2; exit 1; fi
+source ../common/versions.sh
+for sibling in keyboard battery dial driver; do
+    package="../dist/px13-${sibling}_$(px13_version "$sibling")_amd64.deb"
     [[ -f "$package" ]] || continue
     dpkg-deb -x "$package" "$stage/$sibling"
     (cd "$stage/$sibling" && find . -type f | sort) > "$stage/$sibling.list"

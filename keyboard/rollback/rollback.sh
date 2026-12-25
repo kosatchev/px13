@@ -48,15 +48,15 @@ verify() {
 read_state
 echo "$pkg  $state  $version"
 check_stock
-if [[ $state != not-installed && $version != 0.1.0-3 ]]; then
-    fail "Этот комплект предназначен только для версии 0.1.0-3."
+if [[ $state != not-installed && $version != 0.1.1 ]]; then
+    fail "Этот комплект предназначен только для версии 0.1.1."
 fi
 packages=("$pkg")
 if [[ $state != not-installed ]]; then
     if ui=$(dpkg-query -W -f='${db:Status-Status} ${Version}' px13-keyboard 2>&1); then
         case "$ui" in
             "config-files "*|"not-installed "*) ;;
-            "installed 0.2.2"|"installed 0.2.3") packages=(px13-keyboard "$pkg") ;;
+            "installed 0.2.4") packages=(px13-keyboard "$pkg") ;;
             *) fail "Неизвестная версия или состояние px13-keyboard: $ui" ;;
         esac
     else

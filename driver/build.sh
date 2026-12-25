@@ -24,4 +24,4 @@ mv build/module/asus-wmi.c build/module/asus-wmi-main.c
 printf '%s\n' 'obj-m += asus-wmi.o' 'asus-wmi-y := asus-wmi-main.o power-state.o' > build/module/Kbuild
 if [[ ${1:-} == package ]]; then echo "ccflags-y += -DPX13_PACKAGE" >> build/module/Kbuild; fi
 make -C "/usr/src/linux-headers-$kernel" M="$PWD/build/module" ARCH=x86 \
-    CROSS_COMPILE=x86_64-linux-gnu- CC="$cc" HOSTCC="$cc" W=1 modules
+    CROSS_COMPILE=x86_64-linux-gnu- CC="$cc" HOSTCC="$cc" KCFLAGS="-ffile-prefix-map=$PWD/build/module=." W=1 modules

@@ -1,10 +1,10 @@
 # Возврат к штатному asus-wmi
 
-Комплект предназначен для px13-driver 0.1.0-3 и необязательного px13-keyboard 0.2.2 или 0.2.3. Сохраните архив до установки. В каталоге dist выполните
+Комплект предназначен для px13-driver 0.1.1 и необязательного px13-keyboard 0.2.4. Сохраните архив до установки. В каталоге dist выполните
 
-    sha256sum -c px13-driver-rollback-0.1.0-3-r2.tar.gz.sha256
-    tar -xzf px13-driver-rollback-0.1.0-3-r2.tar.gz
-    cd px13-driver-rollback-0.1.0-3-r2
+    sha256sum -c px13-driver-rollback-0.1.1-r1.tar.gz.sha256
+    tar -xzf px13-driver-rollback-0.1.1-r1.tar.gz
+    cd px13-driver-rollback-0.1.1-r1
     sha256sum -c SHA256SUMS
     bash rollback.sh --check
 

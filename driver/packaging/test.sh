@@ -48,7 +48,8 @@ printf '#!/bin/sh\necho "%s"\n' "$base/$stock" > "$work/bin/modinfo"
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
 sh "$work/preinst" install
-test -s "$root/usr/src/px13-driver-0.1.0-3/battery.h"
+version=$(sed -n 's/^Version: //p' "$root/DEBIAN/control")
+test -s "$root/usr/src/px13-driver-$version/battery.h"
 reject_install() {
     if sh "$work/preinst" install > "$work/failure" 2>&1; then exit 1; fi
     grep -q "$1" "$work/failure"

@@ -11,7 +11,7 @@ int main(int argc,char **argv) {
     if (argc!=2) return 1;
     KPluginMetaData meta(QString::fromLocal8Bit(argv[1]));
     if (!meta.isValid() || meta.value("X-KDE-System-Settings-Parent-Category")!="px13"
-        || meta.version()!="0.2.4" || meta.pluginId()!="kcm_px13_gpu") return 2;
+        || meta.version()!=PX13_VERSION || meta.pluginId()!="kcm_px13_gpu") return 2;
     auto factory=KPluginFactory::loadFactory(meta);
     if (!factory.plugin) {
         qCritical()<<factory.errorString;

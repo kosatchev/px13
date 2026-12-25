@@ -1,6 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 kit=$1
+source ../../common/versions.sh
+driver=$(px13_version driver)
+keyboard=$(px13_version keyboard)
 work=$(mktemp -d "$TMPDIR/rollback.XXXXXX")
 cd "$work"
 k=7.0.0-56-generic
@@ -49,23 +52,23 @@ reject() { if bash fixture "$@" >log 2>&1; then exit 1; fi; }
 bash fixture --check
 bash fixture --rollback
 touch "$override"
-echo "installed 0.2.2" > ui
-echo "installed 0.1.0-3" > state
+echo "installed $keyboard" > ui
+echo "installed $driver" > state
 bash fixture --check
 reject --repair-initramfs
 reject --rollback --extra
 echo "installed 0.2.0-2" > state
 reject --rollback
-echo "installed 0.1.0-3" > state
+echo "installed $driver" > state
 echo changed >> "$stock"
 reject --rollback
 cp "$kit/asus-wmi.ko.zst" "$stock"
 touch blocked
 reject --rollback
 mv blocked unblocked
-echo "installed 0.1.1" > ui
-reject --rollback
 echo "installed 0.2.3" > ui
+reject --rollback
+echo "installed $keyboard" > ui
 test -f state && test -f "$override"
 bash fixture --rollback
 test -f purged && test -f removed
@@ -73,7 +76,7 @@ bash fixture --rollback
 bash fixture --repair-initramfs
 test -f repaired
 mv ui absent
-echo "installed 0.1.0-3" > state
+echo "installed $driver" > state
 touch "$override"
 bash fixture --rollback
 test ! -f state

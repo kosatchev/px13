@@ -6,6 +6,16 @@ mkdir -p build/{home,tmp} ../dist
 export HOME="$PWD/build/home" TMPDIR="$PWD/build/tmp"
 export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" XDG_RUNTIME_DIR="$TMPDIR/run"
 export DBUS_SYSTEM_BUS_ADDRESS=disabled: DBUS_SESSION_BUS_ADDRESS=disabled:
+readelf=../keyboard/.sdk/usr/bin/x86_64-linux-gnu-readelf
+sdk_libs="$PWD/../keyboard/.sdk/usr/lib/x86_64-linux-gnu:$PWD/../driver/build/tools/usr/lib/x86_64-linux-gnu"
+if LD_LIBRARY_PATH="$sdk_libs" "$readelf" --version >/dev/null 2>&1; then
+    inspect_elf() { LD_LIBRARY_PATH="$sdk_libs" "$readelf" "$@"; }
+elif readelf --version >/dev/null 2>&1; then
+    inspect_elf() { readelf "$@"; }
+else
+    echo 'Missing working readelf. Check binutils and libctf-nobfd.so.0 in the local SDK.' >&2
+    exit 1
+fi
 bash build.sh
 stage=$(mktemp -d "$PWD/build/deb.XXXXXX")
 root="$stage/root"
@@ -32,18 +42,15 @@ dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"
 bash tests/package.sh "$stage/check"
 test -z "$(find "$stage/check" \( -type l -o -perm /6022 \) -print)"
-readelf=readelf
-if [[ -x ../keyboard/.sdk/usr/bin/x86_64-linux-gnu-readelf ]]; then
-    readelf=../keyboard/.sdk/usr/bin/x86_64-linux-gnu-readelf
-    export LD_LIBRARY_PATH="$PWD/../keyboard/.sdk/usr/lib/x86_64-linux-gnu:$PWD/../driver/build/tools/usr/lib/x86_64-linux-gnu"
-fi
 for binary in "$root"/usr/libexec/* "$root/$plugin/kcm_px13_dial.so"; do
-    if "$readelf" -d "$binary" | grep -E 'RPATH|RUNPATH'; then exit 1; fi
+    if inspect_elf -d "$binary" | grep -E 'RPATH|RUNPATH'; then exit 1; fi
     if grep -aE 'python|/home/|--trial|fixture.sock' "$binary" >/dev/null; then exit 1; fi
-    "$readelf" -d "$binary" | grep BIND_NOW
+    inspect_elf -d "$binary" | grep BIND_NOW
 done
 (cd "$root" && find ./usr ./etc -type f | LC_ALL=C sort) > "$stage/dial.list"
-for package in ../dist/px13-{keyboard,battery,gpu}_*_amd64.deb; do
+source ../common/versions.sh
+for module in keyboard battery gpu driver; do
+    package="../dist/px13-${module}_$(px13_version "$module")_amd64.deb"
     [[ -f "$package" ]] || continue
     sibling="$stage/$(basename "$package")"
     dpkg-deb -x "$package" "$sibling"

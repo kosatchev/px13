@@ -11,7 +11,7 @@ if grep -aFq 'px13-keyboard-trial' "$plugin"; then exit 1; fi
 test ! -e "$root/DEBIAN/preinst"
 test ! -d "$root/lib/modules"
 test -f "$root/usr/lib/udev/rules.d/85-px13-keyboard.rules"
-grep -q '^Depends: px13-driver (= 0.1.0-3),' "$root/DEBIAN/control"
+grep -Eq '^Depends: px13-driver \(= [0-9.]+(-[0-9]+)?\),' "$root/DEBIAN/control"
 if grep -aE 'control-mock|MOCK_DEVICE|PX13_KEYBOARD_CONFIG' "$plugin"; then exit 1; fi
 if grep -E 'depmod|initramfs|modprobe|rmmod' "$root"/DEBIAN/post*; then exit 1; fi
 grep -aq 'trial-factory' "$root/usr/libexec/px13-keyboard-control"

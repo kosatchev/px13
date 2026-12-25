@@ -7,7 +7,9 @@ export TMPDIR="$PWD/build/tmp" HOME="$PWD/build/home" LC_ALL=C
 mkdir -p "$TMPDIR" "$HOME"
 work=$(mktemp -d "$TMPDIR/integration.XXXXXX")
 cd "$work"
-for id in driver_0.1.0-3 keyboard_0.2.3 gpu_0.2.4 dial_0.6.0 battery_0.1.6; do
+source "$project/common/versions.sh"
+for pkg in driver keyboard gpu dial battery; do
+    id="${pkg}_$(px13_version "$pkg")"
     file="px13-${id}_amd64.deb"
     if [[ ! -e "$project/dist/$file" && ($id == gpu_* || $id == dial_* || $id == battery_*) ]]; then
         if [[ ${PX13_REQUIRE_ALL:-0} == 1 ]]; then echo "Missing $file" >&2; exit 1; fi
@@ -15,7 +17,6 @@ for id in driver_0.1.0-3 keyboard_0.2.3 gpu_0.2.4 dial_0.6.0 battery_0.1.6; do
         continue
     fi
     (cd "$project/dist" && sha256sum -c "$file.sha256")
-    pkg=${id%_*}
     dpkg-deb -R "$project/dist/$file" "$pkg"
     (cd "$pkg" && find . -type f ! -path './DEBIAN/*' | sort) > "$pkg.files"
 done
