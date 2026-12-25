@@ -68,6 +68,27 @@ int main(int argc, char **argv)
     bad.clockwise=Action::Count;
     CHECK(!bad.save());
     QFile legacy(tmp.filePath("dialrc"));
+    {
+        Settings mixed;
+        mixed.enabled=true;
+        mixed.apps["firefox"]=Profile::from(mixed);
+        mixed.apps["org.kde.kate"]=Profile::from(mixed);
+        CHECK(mixed.save() && legacy.open(QFile::ReadOnly));
+        auto data=legacy.readAll();
+        legacy.close();
+        CHECK(data.contains("firefox"));
+        data.replace("firefox","Firefox");
+        CHECK(legacy.open(QFile::WriteOnly|QFile::Truncate) && legacy.write(data)==data.size());
+        legacy.close();
+        bool damaged=false;
+        auto loaded=Settings::load(&damaged);
+        CHECK(damaged && !loaded.enabled);
+        loaded.step=30;
+        CHECK(!loaded.save() && legacy.open(QFile::ReadOnly) && legacy.readAll()==data);
+        legacy.close();
+        CHECK(mixed.save(true) && Settings::load(&damaged)==mixed && !damaged);
+        CHECK(!loaded.save(true));
+    }
     CHECK(legacy.open(QFile::WriteOnly|QFile::Truncate));
     legacy.write("[DialPad]\nStepDegrees=15\nTap=invalid\nActivationMs=650\n");
     legacy.close();

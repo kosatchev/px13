@@ -184,6 +184,8 @@ public:
 class Q_DECL_HIDDEN DialModule final : public KCModule {
     Q_OBJECT
     Settings saved;
+    bool damagedApps=false;
+    QCheckBox *replaceApps;
     Profile common{};
     QMap<QString,Profile> apps;
     QString currentId;
@@ -313,7 +315,10 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     bool showProfileStatus() {
         const auto s=values();
         QString message;
-        if (s.enabled!=saved.enabled)
+        if (damagedApps)
+            message=replaceApps->isChecked() ? "«Применить» заменит повреждённый список профилей текущим." :
+                "Не удалось прочитать профили приложений. Проверьте px13dialrc или импортируйте резервную копию. Запуск приостановлен.";
+        else if (s.enabled!=saved.enabled)
             message=s.enabled ? "Нажмите «Применить», чтобы включить DialPad." :
                                 "Нажмите «Применить», чтобы выключить DialPad.";
         else if (!s.enabled)
@@ -439,7 +444,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         auto s=all.forApp(currentId);
         bool valid=all.valid();
         if (all!=saved || !all.enabled || (all.apps.isEmpty() && !all.requiredDevices())) focusStatus->clear();
-        setNeedsSave(all != saved || (journal && journal->dirty()));
+        setNeedsSave(replaceApps->isChecked() || all != saved || (journal && journal->dirty()));
         setRepresentsDefaults(all == Settings{} && (!journal || !journal->requested()));
         duration->setEnabled(s.hasCenterHold());
         centerTap->setEnabled(!s.menu && s.exitArea!=ExitArea::Anywhere);
@@ -581,7 +586,10 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             QMessageBox::Ok|QMessageBox::Cancel,widget());
         box.setDetailedText(details.join('\n'));
         box.setDefaultButton(QMessageBox::Cancel);
-        if (box.exec()==QMessageBox::Ok) fill(s);
+        if (box.exec()==QMessageBox::Ok) {
+            fill(s);
+            if (damagedApps) replaceApps->setChecked(true);
+        }
     }
     void updateArrows() {
         int i=order->currentRow();
@@ -653,6 +661,11 @@ public:
         status->setAlignment(Qt::AlignCenter);
         status->setWordWrap(true);
         root->addWidget(status);
+        replaceApps=new QCheckBox("Заменить повреждённый список профилей при применении");
+        replaceApps->setObjectName("replaceDamagedProfiles");
+        root->addWidget(replaceApps,0,Qt::AlignHCenter);
+        replaceApps->hide();
+        connect(replaceApps,&QCheckBox::toggled,this,[this]{refresh();});
         connect(enabled,&QCheckBox::toggled,this,[this]{refresh();});
         connect(autoStart,&QCheckBox::toggled,this,[this]{refresh();});
         connect(start,&QPushButton::clicked,this,[this]{startSession();});
@@ -885,20 +898,35 @@ public:
         desktopOptions();
         load();
     }
-    void load() override { journal->load(); saved = Settings::load(); fill(saved); }
+    void load() override {
+        journal->load();
+        saved=Settings::load(&damagedApps);
+        QSignalBlocker block(replaceApps);
+        replaceApps->setChecked(false);
+        replaceApps->setVisible(damagedApps);
+        fill(saved);
+    }
     void defaults() override { journal->defaults(); fill(Settings{}); }
     void save() override {
         auto s = values();
         if (auto error=profileError(s); !error.isEmpty()) {hint->setText(error);setNeedsSave(true);return;}
-        if (s==saved) {journal->saveUser(); refresh(); return;}
-        if (!s.valid() || !s.save()) {
-            if (!local) px13::userEvent("dial","Не удалось сохранить профиль",true);
-            QMessageBox::warning(widget(),"DialPad",s.valid() ? "Не удалось записать параметры." : hint->text());
+        if (s==saved && !replaceApps->isChecked()) {journal->saveUser(); refresh(); return;}
+        if (damagedApps && !replaceApps->isChecked()) {
+            hint->setText("Сначала восстановите профили или подтвердите замену повреждённого списка.");
             setNeedsSave(true);
             return;
         }
-        const bool updateSession=saved.enabled || s.enabled;
+        if (!s.valid() || !s.save(damagedApps)) {
+            if (!local) px13::userEvent("dial","Не удалось сохранить профиль",true);
+            QMessageBox::warning(widget(),"DialPad",s.valid() ? "Не удалось записать параметры. Проверьте файл и перечитайте настройки." : hint->text());
+            setNeedsSave(true);
+            return;
+        }
+        const bool updateSession=damagedApps || saved.enabled || s.enabled;
+        damagedApps=false;
         saved = s;
+        replaceApps->hide();
+        replaceApps->setChecked(false);
         journal->saveUser();
         if (!local) px13::userEvent("dial",QString("Профиль сохранён · включён %1 · подсветка %2 · шаг %3°")
                                   .arg(int(s.enabled)).arg(int(s.light)).arg(s.step));

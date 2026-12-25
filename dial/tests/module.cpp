@@ -221,4 +221,21 @@ int main(int argc, char **argv)
     page->findChild<QPushButton *>("removeProfile")->click();
     module->save();
     if (profile->count()!=1 || module->needsSave()) return 65;
+    QFile broken(tmp.filePath("dialrc"));
+    if (!broken.open(QFile::WriteOnly|QFile::Truncate)) return 70;
+    broken.write("[DialPad]\nEnabled=true\nApplicationsV1=broken\n");
+    broken.close();
+    module->load();
+    auto *replace=page->findChild<QCheckBox *>("replaceDamagedProfiles");
+    if (!replace || replace->isHidden() || replace->isChecked() || module->needsSave()) return 71;
+    radial->click();
+    module->save();
+    if (!module->needsSave() || !broken.open(QFile::ReadOnly) || !broken.readAll().contains("broken")) return 72;
+    broken.close();
+    module->load();
+    replace->click();
+    if (!module->needsSave()) return 73;
+    module->save();
+    module->load();
+    if (!replace->isHidden() || module->needsSave()) return 74;
 }

@@ -118,8 +118,8 @@ struct Settings {
     }
     bool operator==(const Settings &) const = default;
     bool valid() const;
-    static Settings load();
-    bool save() const;
+    static Settings load(bool *damagedApps=nullptr);
+    bool save(bool replaceDamaged=false) const;
 };
 
 QString deviceName();

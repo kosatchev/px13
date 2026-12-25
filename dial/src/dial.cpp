@@ -88,7 +88,7 @@ bool Settings::valid() const
         2*x >= diameter && 2*y >= diameter;
 }
 
-Settings Settings::load()
+Settings Settings::load(bool *damagedApps)
 {
     KConfig file(configPath(), KConfig::SimpleConfig);
     KConfigGroup group(&file, "DialPad");
@@ -117,14 +117,20 @@ Settings Settings::load()
             if (id==QLatin1String(choices[i].id)) s.*b.member=Action(i);
     }
     s.shortcuts=Profile::from(s).shortcuts;
-    Profiles::loadApps(s,group.readEntry("ApplicationsV1",QByteArray{}));
+    const bool damaged=group.hasKey("ApplicationsV1") &&
+        !Profiles::loadApps(s,group.readEntry("ApplicationsV1",QByteArray{}));
+    if (damagedApps) *damagedApps=damaged;
+    if (damaged) s.enabled=false; // Never silently run common bindings for every app.
     return s.valid() && Profile::from(s).valid() ? s : Settings{};
 }
 
-bool Settings::save() const
+bool Settings::save(bool replaceDamaged) const
 {
     auto profile=Profile::from(*this);
     if (!valid() || !profile.valid()) return false;
+    bool damaged=false;
+    Settings::load(&damaged);
+    if (damaged!=replaceDamaged) return false;
     KConfig file(configPath(), KConfig::SimpleConfig);
     KConfigGroup group(&file, "DialPad");
     for (auto f : fields)
