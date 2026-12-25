@@ -37,7 +37,7 @@ class Agent final : public QObject, protected QDBusContext {
         // cancels the gesture even between two windows of the same app.
         profileId=base.apps.contains(id) ? id : QString{};
         settings=base.forApp(profileId);
-        settings.perApp=!base.apps.isEmpty();
+        settings.perApp=true;
         hideMenu();
         menu.reset();
         if (fd<0) return;
@@ -64,8 +64,10 @@ class Agent final : public QObject, protected QDBusContext {
         // The worker alone sends media keys. Only the agent owns the portal.
         auto action=menu.consume(settings,e);
         auto scroll=scrollCommand(settings,action);
-        if (scroll.steps) portal.scroll(scroll.axis,scroll.steps);
-        if (auto key=action.shortcut(settings)) portal.shortcut(key);
+        if (focusReady) {
+            if (scroll.steps) portal.scroll(scroll.axis,scroll.steps);
+            if (auto key=action.shortcut(settings)) portal.shortcut(key);
+        }
         if (desktop && action.action>=Action::NextWindow && action.action<=Action::PreviousDesktop)
             desktop->invoke(action);
         if (!menu.visible()) {hideMenu();return;}
@@ -213,6 +215,7 @@ public slots:
         else if (base.requiredDevices() && state==State::Waiting && negotiated && fd>=0)
             portal.request(base.requiredDevices());
     }
+    int FocusStatus() const { return ProfileStatus(); }
     void AppChanged(const QString &id) {
         if (focus && calledFromDBus() && focus->accepts(message().service())) {
             focusReady=true;
@@ -221,11 +224,17 @@ public slots:
     }
     void Reload() {
         base=Settings::load();
-        const bool watchApps=base.enabled && !base.apps.isEmpty();
-        if (!watchApps) {focus.reset();profileId.clear();focusReady=false;}
-        else if (!focus) focus=std::make_unique<Focus>([this]{focusReady=false;changeWindow({});});
+        const bool profiles=!base.apps.isEmpty();
+        const bool watchFocus=base.enabled && (profiles || base.requiredDevices());
+        if (!watchFocus || (focus && focus->withProfiles!=profiles)) {
+            focus.reset();
+            profileId.clear();
+            focusReady=false;
+        }
+        if (watchFocus && !focus)
+            focus=std::make_unique<Focus>(profiles,[this]{focusReady=false;changeWindow({});});
         auto next=base.forApp(profileId);
-        next.perApp=watchApps;
+        next.perApp=watchFocus;
         bool reopen=needsReopen(settings,next);
         settings=next;
         if (!base.requiresDesktop() || !settings.enabled) desktop.reset();

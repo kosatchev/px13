@@ -6,7 +6,7 @@
 #include <QDBusServiceWatcher>
 #include <functional>
 
-// Created only while application profiles are in use. KWin loads this file
+// Created for application profiles or input sent through the portal. KWin loads this file
 // for the current session, without enabling a plugin in kwinrc.
 class Focus final : public QObject {
     QDBusConnection bus=QDBusConnection::sessionBus();
@@ -28,7 +28,7 @@ class Focus final : public QObject {
 #endif
         unload(); // Remove a stale instance left by a crashed agent.
         auto load=method("loadScript");
-        load << QString("/usr/share/px13-dial/active.js") << plugin;
+        load << QString("/usr/share/px13-dial/") + (withProfiles ? "active.js" : "focus-only.js") << plugin;
         auto *pending=new QDBusPendingCallWatcher(bus.asyncCall(load,2000),this);
         connect(pending,&QDBusPendingCallWatcher::finished,this,[this,current,pending] {
             QDBusPendingReply<int> id=*pending;
@@ -39,7 +39,8 @@ class Focus final : public QObject {
         });
     }
 public:
-    explicit Focus(std::function<void()> lost):fallback(std::move(lost)) {
+    const bool withProfiles;
+    Focus(bool profiles,std::function<void()> lost):fallback(std::move(lost)),withProfiles(profiles) {
         connect(&watcher,&QDBusServiceWatcher::serviceOwnerChanged,this,
                 [this](const QString &,const QString &,const QString &next) {
             fallback();

@@ -222,6 +222,15 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 return bindings[i].name+" — задайте одну комбинацию. Для букв и цифр нужен Ctrl, Alt или Meta.";
         return {};
     }
+    QString profileError(const Settings &all) const {
+        auto error=shortcutError(all);
+        if (!error.isEmpty()) return "Общий профиль · "+error;
+        for (auto it=all.apps.cbegin();it!=all.apps.cend();++it) {
+            error=shortcutError(all.forApp(it.key()));
+            if (!error.isEmpty()) return it.key()+" · "+error;
+        }
+        return {};
+    }
     void updateKeys(const Settings &s) {
         QStringList notes;
         for (int i=0;i<bindings.size();++i) {
@@ -324,7 +333,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         if (!statusTimer.isActive()) statusTimer.start(1000);
         if (checking) return;
         auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,
-                                               (!saved.apps.isEmpty() || saved.acceleration>1) ? "ProfileStatus" : saved.extended() ? "InputStatus" : saved.menu ? "MenuStatus" : "Status");
+                                               saved.requiredDevices() ? "FocusStatus" : (!saved.apps.isEmpty() || saved.acceleration>1) ? "ProfileStatus" : saved.extended() ? "InputStatus" : saved.menu ? "MenuStatus" : "Status");
         msg.setAutoStartService(false);
         checking=true;
         auto *call=new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg,800),this);
@@ -347,9 +356,9 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 return;
             }
             auto state=State(reply.value()&255);
-            if (!saved.apps.isEmpty())
+            if (!saved.apps.isEmpty() || saved.requiredDevices())
                 focusStatus->setText(reply.value()&65536 ? "KWin передаёт смену окон." :
-                                     "Нет данных от KWin. Действует общий профиль.");
+                                     "Нет данных от KWin. Действует общий профиль, прокрутка и сочетания приостановлены.");
             if (saved.requiredDevices()) {
                 auto grant=InputPortal::Status((reply.value()>>8)&255);
                 const bool open=grant==InputPortal::Granted || grant==InputPortal::Pending;
@@ -402,7 +411,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
             const auto &b=bindings[i];
             s.*b.member=Action(b.control->currentIndex());
             auto sequence=b.editor->keySequence();
-            s.shortcuts[i]=sequence.isEmpty() ? 0 : sequence[0].toCombined();
+            s.shortcuts[i]=s.*b.member!=Action::Shortcut || sequence.isEmpty() ? 0 : sequence[0].toCombined();
         }
         s.acceleration=1+acceleration->currentIndex();
         s.light=light->isChecked();
@@ -429,7 +438,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         const auto all=values();
         auto s=all.forApp(currentId);
         bool valid=all.valid();
-        if (all!=saved || !all.enabled || all.apps.isEmpty()) focusStatus->clear();
+        if (all!=saved || !all.enabled || (all.apps.isEmpty() && !all.requiredDevices())) focusStatus->clear();
         setNeedsSave(all != saved || (journal && journal->dirty()));
         setRepresentsDefaults(all == Settings{} && (!journal || !journal->requested()));
         duration->setEnabled(s.hasCenterHold());
@@ -486,7 +495,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
                 message="Удержание центра должно быть длиннее минимального касания.";
             else message="Кольцо должно помещаться на тачпаде, а кнопка должна быть меньше кольца.";
         }
-        const auto error=shortcutError(s);
+        const auto error=profileError(all);
         if (!error.isEmpty()) {valid=false;message=error;}
         hint->setText(message);
         preview->setEnabled(valid);
@@ -880,7 +889,7 @@ public:
     void defaults() override { journal->defaults(); fill(Settings{}); }
     void save() override {
         auto s = values();
-        if (!shortcutError(s).isEmpty()) {hint->setText(shortcutError(s));setNeedsSave(true);return;}
+        if (auto error=profileError(s); !error.isEmpty()) {hint->setText(error);setNeedsSave(true);return;}
         if (s==saved) {journal->saveUser(); refresh(); return;}
         if (!s.valid() || !s.save()) {
             if (!local) px13::userEvent("dial","Не удалось сохранить профиль",true);

@@ -116,13 +116,15 @@ Settings Settings::load()
         for (int i=0;i<int(Action::Count);++i)
             if (id==QLatin1String(choices[i].id)) s.*b.member=Action(i);
     }
+    s.shortcuts=Profile::from(s).shortcuts;
     Profiles::loadApps(s,group.readEntry("ApplicationsV1",QByteArray{}));
-    return s.valid() ? s : Settings{};
+    return s.valid() && Profile::from(s).valid() ? s : Settings{};
 }
 
 bool Settings::save() const
 {
-    if (!valid()) return false;
+    auto profile=Profile::from(*this);
+    if (!valid() || !profile.valid()) return false;
     KConfig file(configPath(), KConfig::SimpleConfig);
     KConfigGroup group(&file, "DialPad");
     for (auto f : fields)
@@ -137,7 +139,7 @@ bool Settings::save() const
     group.writeEntry("ScrollStep",scrollStep);
     group.writeEntry("InvertVertical",invertVertical);
     group.writeEntry("InvertHorizontal",invertHorizontal);
-    for (int i=0;i<4;i++) group.writeEntry(QString("Shortcut%1").arg(i),shortcuts[i]);
+    for (int i=0;i<4;i++) group.writeEntry(QString("Shortcut%1").arg(i),profile.shortcuts[i]);
     group.writeEntry("MenuLayout",layout.encode());
     group.writeEntry("Enabled",enabled);
     group.writeEntry("AutoStart",autoStart);

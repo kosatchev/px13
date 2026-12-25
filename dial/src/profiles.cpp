@@ -6,7 +6,9 @@
 #include <QRegularExpression>
 
 Profile Profile::from(const Settings &s) {
-    return {{s.clockwise,s.counter,s.tap,s.longTap},s.shortcuts,s.menu};
+    Profile p{{s.clockwise,s.counter,s.tap,s.longTap},s.shortcuts,s.menu};
+    for (int i=0;i<4;i++) if (p.actions[i]!=Action::Shortcut) p.shortcuts[i]=0;
+    return p;
 }
 void Profile::apply(Settings &s) const {
     s.clockwise=actions[0]; s.counter=actions[1]; s.tap=actions[2]; s.longTap=actions[3];
@@ -16,7 +18,7 @@ void Profile::apply(Settings &s) const {
 bool Profile::valid() const {
     for (int i=0;i<4;i++) {
         if (actions[i]<Action::None || actions[i]>=Action::Count) return false;
-        if ((shortcuts[i] || actions[i]==Action::Shortcut) && !Shortcut::parse(shortcuts[i]).size) return false;
+        if (actions[i]==Action::Shortcut && !Shortcut::parse(shortcuts[i]).size) return false;
     }
     return true;
 }
@@ -57,7 +59,7 @@ static QJsonObject encode(const Profile &p) {
     QJsonArray actions,keys;
     for (int i=0;i<4;i++) {
         actions.append(int(p.actions[i]));
-        keys.append(p.shortcuts[i]);
+        keys.append(p.actions[i]==Action::Shortcut ? p.shortcuts[i] : 0);
     }
     return {{"actions",actions},{"keys",keys},{"menu",p.menu}};
 }
@@ -69,6 +71,7 @@ static bool decode(const QJsonObject &obj,Profile &p) {
         p.actions[i]=Action(actions.at(i).toInt(-1));
         p.shortcuts[i]=keys.at(i).toInt(-1);
         if (p.shortcuts[i]<0) return false;
+        if (p.actions[i]!=Action::Shortcut) p.shortcuts[i]=0;
     }
     return p.valid();
 }

@@ -16,6 +16,12 @@ int main(int argc, char **argv)
     CHECK(Settings::load() == s && s.exitArea==ExitArea::GestureOnly);
     {
         Settings base;
+        auto hidden=base;
+        hidden.shortcuts[0]=Qt::Key_A;
+        CHECK(Profiles::serialize(hidden)==Profiles::serialize(base));
+        CHECK(hidden.save() && Settings::load()==base);
+        hidden.clockwise=Action::Shortcut;
+        CHECK(!hidden.save() && Profiles::serialize(hidden).isEmpty());
         auto browser=Profile::from(base);
         browser.actions[0]=Action::ScrollDown;
         browser.actions[1]=Action::ScrollUp;

@@ -132,7 +132,9 @@ int main(int argc,char **argv) {
     addr.sun_family=AF_UNIX;
     std::strcpy(addr.sun_path,"fixture.sock");
     CHECK(!bind(listener,reinterpret_cast<sockaddr *>(&addr),sizeof(addr)) && !listen(listener,1));
+    CHECK(bus.registerService("org.kde.KWin"));
     keys.enabled=true;
+    keys.shortcuts[1]=0;
     keys.counter=Action::ScrollDown;
     CHECK(keys.save());
     service.keys.clear();
@@ -142,7 +144,9 @@ int main(int argc,char **argv) {
     waitUntil([&]{if (fd<0) fd=accept4(listener,nullptr,nullptr,SOCK_CLOEXEC);return fd>=0;});
     Wire::Profile packet{};
     CHECK(recv(fd,packet.data(),sizeof(packet),MSG_TRUNC)==sizeof(packet));
-    CHECK(packet[0]==5 && packet==Wire::encode(keys));
+    auto effective=keys;
+    effective.perApp=true;
+    CHECK(packet[0]==6 && packet==Wire::encode(effective));
     auto publish=[&](Wire::State state){CHECK(send(fd,&state,1,MSG_NOSIGNAL)==1);};
     auto status=[&](const QString &method) {
         return bus.call(QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,method),QDBus::Block,300);
@@ -161,6 +165,27 @@ int main(int argc,char **argv) {
     CHECK(service.mask==3);
     publish(Wire::State::Active);
     auto step=Wire::motion({Gesture::Clockwise,Action::None,3});
+    auto change=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,"AppChanged");
+    auto reset=[&] {
+        bool received=false;
+        waitUntil([&]{
+            if (!received) received=recv(fd,packet.data(),sizeof(packet),MSG_TRUNC|MSG_DONTWAIT)==sizeof(packet);
+            return received;
+        });
+        CHECK(packet==Wire::encode(effective));
+        CHECK(send(fd,step.data(),step.size(),MSG_NOSIGNAL)==ssize_t(step.size()));
+        publish(Wire::State::ProfileApplied);
+    };
+    CHECK(bus.call(change<<QString(""),QDBus::Block,600).type()==QDBusMessage::ReplyMessage);
+    reset();
+    CHECK(bus.unregisterService("org.kde.KWin"));
+    reset();
+    // Even after the worker acknowledged, wait for a new trusted KWin signal.
+    CHECK(send(fd,step.data(),step.size(),MSG_NOSIGNAL)==ssize_t(step.size()));
+    CHECK(bus.registerService("org.kde.KWin"));
+    reset(); // New owner, before its first activation.
+    CHECK(bus.call(change,QDBus::Block,600).type()==QDBusMessage::ReplyMessage);
+    reset();
     CHECK(send(fd,step.data(),step.size(),MSG_NOSIGNAL)==ssize_t(step.size()));
     waitUntil([&]{return service.keys.size()>=4;});
     publish(Wire::State::Locked);

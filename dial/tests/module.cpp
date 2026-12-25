@@ -210,6 +210,14 @@ int main(int argc, char **argv)
     module->load();
     profile->setCurrentIndex(1);
     if (action->currentText()!="Прокрутить вниз" || module->needsSave()) return 64;
+    action->setCurrentText("Сочетание клавиш");
+    editor->setKeySequence(QKeySequence("A"));
+    action->setCurrentText("Громче");
+    if (hint->text().contains("остальных профилях")) return 68;
+    module->save();
+    module->load();
+    profile->setCurrentIndex(1);
+    if (module->needsSave() || !editor->keySequence().isEmpty()) return 69;
     page->findChild<QPushButton *>("removeProfile")->click();
     module->save();
     if (profile->count()!=1 || module->needsSave()) return 65;
