@@ -5,6 +5,7 @@ k=7.0.0-56-generic
 work=$(mktemp -d "$TMPDIR/lifecycle.XXXXXX")
 stock="kernel/drivers/platform/x86/asus-wmi.ko.zst"
 override="updates/px13/asus-wmi.ko"
+grep -aq "px13_charge_ec" "$root/lib/modules/$k/$override"
 for script in preinst postinst postrm; do sh -n "$root/DEBIAN/$script"; done
 # Use kmod with a private root only. No maintainer script runs against the host.
 base="$work/lib/modules/$k"
@@ -47,7 +48,7 @@ printf '#!/bin/sh\necho "%s"\n' "$base/$stock" > "$work/bin/modinfo"
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
 sh "$work/preinst" install
-test -s "$root/usr/src/px13-driver-0.1.0/battery.h"
+test -s "$root/usr/src/px13-driver-0.1.0-3/battery.h"
 reject_install() {
     if sh "$work/preinst" install > "$work/failure" 2>&1; then exit 1; fi
     grep -q "$1" "$work/failure"

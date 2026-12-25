@@ -9,8 +9,9 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <syslog.h>
 #include <unistd.h>
-#include "../driver/steps.h"
+#include "steps.h"
 
 #ifdef MOCK_DEVICE
 #define LED "led/"
@@ -134,7 +135,7 @@ static int trial(const char *percent, bool factory)
 	return active ? 0 : 3;
 }
 
-int main(int argc, char **argv)
+static int run(int argc, char **argv)
 {
 #ifndef MOCK_DEVICE
 	if (geteuid() != 0)
@@ -164,4 +165,17 @@ int main(int argc, char **argv)
 		return valid(profile, p) && write_checked(STEPS, profile) ? 0 : 5;
 	}
 	return 2;
+}
+
+int main(int argc, char **argv)
+{
+	int result = run(argc, argv);
+#ifndef MOCK_DEVICE
+	if (result && !geteuid()) {
+		openlog("px13-keyboard", LOG_PID, LOG_DAEMON);
+		syslog(LOG_ERR, "Keyboard backlight %s failed, code=%d",
+		       argc == 2 ? "restore" : argc == 4 ? "save" : "trial", result);
+	}
+#endif
+	return result;
 }

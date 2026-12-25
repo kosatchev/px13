@@ -3,12 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 umask 022
 export TMPDIR="$PWD/build/tmp" HOME="$PWD/build/home"
-mkdir -p "$TMPDIR" "$HOME" ../../dist
+mkdir -p "$TMPDIR" "$HOME" ../dist
 bash build.sh package
 bash check-abi.sh
 name=px13-driver
 version=$(sed -n 's/^Version: //p' packaging/control)
-[[ $version == 0.1.0 ]]
+[[ $version == 0.1.0-3 ]]
 deb="${name}_${version}_amd64.deb"
 stage=$(mktemp -d "$PWD/build/deb.XXXXXX")
 root="$stage/root"
@@ -23,12 +23,12 @@ install -m 0644 upstream/{asus-wmi.c,asus-wmi.h,GPL-2.0} "$src/upstream/"
 install -m 0644 patches/px13.patch "$src/patches/"
 install -m 0644 README.md SECURITY.md "$doc/"
 install -m 0644 upstream/GPL-2.0 "$doc/copyright"
-install -m 0644 build.sh check-abi.sh package.sh test*.c *.h upstream.sha256 README.md SECURITY.md "$src/"
+install -m 0644 build.sh check-abi.sh package.sh test*.c power-state.c *.h upstream.sha256 README.md SECURITY.md "$src/"
 install -m 0644 packaging/{control,preinst,postinst,postrm,test.sh} "$src/packaging/"
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"
 test -z "$(find "$stage/check" \( -type l -o -perm /6022 \) -print)"
 bash packaging/test.sh "$stage/check"
-cp "$stage/$deb" ../../dist/
-(cd ../../dist && sha256sum "$deb" > "$deb.sha256" && sha256sum -c "$deb.sha256")
+cp "$stage/$deb" ../dist/
+(cd ../dist && sha256sum "$deb" > "$deb.sha256" && sha256sum -c "$deb.sha256")

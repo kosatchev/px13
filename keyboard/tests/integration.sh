@@ -7,11 +7,10 @@ export TMPDIR="$PWD/build/tmp" HOME="$PWD/build/home" LC_ALL=C
 mkdir -p "$TMPDIR" "$HOME"
 work=$(mktemp -d "$TMPDIR/integration.XXXXXX")
 cd "$work"
-gpu_version=$(sed -n 's/^Version: //p' "$project/gpu/packaging/control")
-[[ $gpu_version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]
-for id in driver_0.1.0 keyboard_0.2.0 "gpu_$gpu_version" dial_0.6.0; do
+for id in driver_0.1.0-3 keyboard_0.2.3 gpu_0.2.4 dial_0.6.0 battery_0.1.6; do
     file="px13-${id}_amd64.deb"
-    if [[ ! -e "$project/dist/$file" && ($id == gpu_* || $id == dial_*) ]]; then
+    if [[ ! -e "$project/dist/$file" && ($id == gpu_* || $id == dial_* || $id == battery_*) ]]; then
+        if [[ ${PX13_REQUIRE_ALL:-0} == 1 ]]; then echo "Missing $file" >&2; exit 1; fi
         echo "SKIP missing $file"
         continue
     fi
@@ -26,12 +25,12 @@ echo 'PASS separate file ownership'
 test "$(grep -hc '/asus-wmi.ko$' driver.files)" = 1
 test -z "$(grep -hE '\.ko(\.zst)?$' keyboard.files || true)"
 test -z "$(grep -E 'systemd/|autostart/|/libexec/|/udev/' driver.files || true)"
-for other in gpu dial; do
+for other in gpu dial battery; do
     if [[ -d $other ]]; then
         grep -Fq 'interest-noawait /usr/share/systemsettings/categories/settings-px13.desktop' "$other/DEBIAN/triggers"
     fi
 done
-cmp keyboard/usr/share/systemsettings/categories/settings-px13.desktop "$project/dial/src/settings-px13.desktop"
+cmp keyboard/usr/share/systemsettings/categories/settings-px13.desktop "$project/common/settings-px13.desktop"
 echo 'PASS single module, no background service and shared category triggers'
 
 # Redirect module hooks into an isolated fixture. Do not execute any system hooks.

@@ -49,14 +49,14 @@ reject() { if bash fixture "$@" >log 2>&1; then exit 1; fi; }
 bash fixture --check
 bash fixture --rollback
 touch "$override"
-echo "installed 0.2.0" > ui
-echo "installed 0.1.0" > state
+echo "installed 0.2.2" > ui
+echo "installed 0.1.0-3" > state
 bash fixture --check
 reject --repair-initramfs
 reject --rollback --extra
-echo "installed 0.2.0" > state
+echo "installed 0.2.0-2" > state
 reject --rollback
-echo "installed 0.1.0" > state
+echo "installed 0.1.0-3" > state
 echo changed >> "$stock"
 reject --rollback
 cp "$kit/asus-wmi.ko.zst" "$stock"
@@ -65,7 +65,7 @@ reject --rollback
 mv blocked unblocked
 echo "installed 0.1.1" > ui
 reject --rollback
-echo "installed 0.2.0" > ui
+echo "installed 0.2.3" > ui
 test -f state && test -f "$override"
 bash fixture --rollback
 test -f purged && test -f removed
@@ -73,7 +73,7 @@ bash fixture --rollback
 bash fixture --repair-initramfs
 test -f repaired
 mv ui absent
-echo "installed 0.1.0" > state
+echo "installed 0.1.0-3" > state
 touch "$override"
 bash fixture --rollback
 test ! -f state

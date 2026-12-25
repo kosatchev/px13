@@ -5,11 +5,15 @@ umask 022
 mkdir -p ../build/tmp ../../dist
 export TMPDIR="$PWD/../build/tmp"
 stage=$(mktemp -d "$TMPDIR/kit.XXXXXX")
-name=px13-driver-rollback-0.1.0
+name=px13-driver-rollback-0.1.0-3-r2
 mkdir "$stage/$name"
 cp README.md rollback.sh "$stage/$name/"
-cp /lib/modules/7.0.0-56-generic/kernel/drivers/platform/x86/asus-wmi.ko.zst "$stage/$name/"
-cp ../driver/upstream/GPL-2.0 "$stage/$name/"
+if [[ -f ../../dist/$name.tar.gz ]]; then
+    tar -xOzf "../../dist/$name.tar.gz" "$name/asus-wmi.ko.zst" > "$stage/$name/asus-wmi.ko.zst"
+else
+    cp /lib/modules/7.0.0-56-generic/kernel/drivers/platform/x86/asus-wmi.ko.zst "$stage/$name/"
+fi
+cp ../../driver/upstream/GPL-2.0 "$stage/$name/"
 (
     cd "$stage/$name"
     echo "6c24be806c5aa51df6ed8a20d862ec79ee53ef0dd4341c94a2224a532312f1c5  asus-wmi.ko.zst" | sha256sum -c -

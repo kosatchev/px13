@@ -24,8 +24,12 @@ static bool px13_firmware(void)
 	return match;
 }
 
+static bool px13_lookup_ec(acpi_handle *handle)
+{
+	return ACPI_SUCCESS(acpi_get_handle(NULL, "\\_SB.PCI0.SBRG.EC0", handle));
+}
+
 static bool px13_controller(acpi_handle *handle)
 {
-	return px13_firmware() &&
-	       ACPI_SUCCESS(acpi_get_handle(NULL, "\\_SB.PCI0.SBRG.EC0", handle));
+	return px13_firmware() && px13_lookup_ec(handle);
 }

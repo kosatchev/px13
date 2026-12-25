@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+driver=../driver
+if [[ -d driver ]]; then driver=driver; fi
 umask 022
 mkdir -p build/{home,tmp} ../dist
 export HOME="$PWD/build/home" TMPDIR="$PWD/build/tmp"
@@ -18,7 +20,7 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
     cmake -S . -B build -G Ninja "${options[@]}"
     cmake --build build --parallel 2 --target kcm_px13_system kcm_px13_mock keyboard-test
     ctest --test-dir build --output-on-failure
-    cc=(x86_64-linux-gnu-gcc-13 "${flags[@]}" -Wall -Wextra -Werror -O2 -D_FORTIFY_SOURCE=3
+    cc=(x86_64-linux-gnu-gcc-13 -I"$driver" "${flags[@]}" -Wall -Wextra -Werror -O2 -D_FORTIFY_SOURCE=3
         -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now src/control.c)
     "${cc[@]}" -o build/px13-keyboard-control
     "${cc[@]}" -DMOCK_DEVICE -o build/control-mock
@@ -26,7 +28,7 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
     QT_QPA_PLATFORM=offscreen build/keyboard-test "$PWD/build/kcm_px13_mock.so" --mock
 )
 name=px13-keyboard
-version=0.2.0
+version=0.2.3
 stage=$(mktemp -d "$PWD/build/deb.XXXXXX")
 root="$stage/root"
 plugins="usr/lib/x86_64-linux-gnu/qt6/plugins/plasma/kcms/systemsettings_qwidgets"
@@ -37,18 +39,22 @@ mkdir -p "$root"/{DEBIAN,var/lib/px13-keyboard,usr/libexec,usr/lib/udev/rules.d,
 install -m 0644 packaging/control "$root/DEBIAN/"
 install -m 0755 packaging/{postinst,postrm} "$root/DEBIAN/"
 install -m 0644 build/release/kcm_px13_keyboard.so "$root/$plugins/"
-category=../dial/src/settings-px13.desktop
+category=../common/settings-px13.desktop
 if [[ -f settings-px13.desktop ]]; then category=settings-px13.desktop; fi
 install -m 0644 "$category" "$root/usr/share/systemsettings/categories/"
 install -m 0755 build/px13-keyboard-control "$root/usr/libexec/"
 install -m 0644 packaging/85-px13-keyboard.rules "$root/usr/lib/udev/rules.d/"
 install -m 0644 packaging/README.md "$doc/"
-install -m 0644 driver/upstream/GPL-2.0 "$doc/copyright"
-install -m 0644 driver/upstream/GPL-2.0 "$src/driver/upstream/"
-install -m 0644 driver/steps.h "$src/driver/"
+install -m 0644 "$driver"/upstream/GPL-2.0 "$doc/copyright"
+install -m 0644 "$driver"/upstream/GPL-2.0 "$src/driver/upstream/"
+install -m 0644 "$driver"/steps.h "$src/driver/"
 install -m 0644 src/{module.cpp,trial.h,control.c,metadata.json} "$src/src/"
 install -m 0644 tests/{control.sh,test.cpp,package.sh} "$src/tests/"
 install -m 0644 packaging/{control,postinst,postrm,85-px13-keyboard.rules,build.sh,README.md} "$src/packaging/"
+common=../common
+if [[ -f common/Journal.cmake ]]; then common=common; fi
+mkdir -p "$src/common"
+install -m 0644 "$common"/{Journal.cmake,LogMarker.h,JournalEvents.h,JournalPanel.h} "$src/common/"
 install -m 0644 CMakeLists.txt "$src/"
 install -m 0644 "$category" "$src/"
 deb="${name}_${version}_amd64.deb"

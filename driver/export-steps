@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-config="${1:-$(dirname "$0")/../.local/brightness}"
+config="${1:-$(dirname "$0")/../keyboard/.local/brightness}"
 jq -ers '
     if length != 1 then error("Expected one profile") else .[0] end
     | .factory as $factory | .selected as $selected | .levels

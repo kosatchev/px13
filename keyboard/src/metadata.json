@@ -3,7 +3,7 @@
         "Name": "Подсветка клавиатуры",
         "Description": "Уровни подсветки клавиатуры ASUS ProArt PX13",
         "Icon": "input-keyboard",
-        "Version": "0.2.0"
+        "Version": "0.2.3"
     },
     "X-KDE-System-Settings-Parent-Category": "px13",
     "X-KDE-Keywords": "PX13,keyboard,backlight,ProArt,ночная,яркость,подсветка,клавиатура",

@@ -16,8 +16,13 @@ typedef void *acpi_handle;
 #define module_param(...)
 #define MODULE_PARM_DESC(...)
 #define DEFINE_MUTEX(n) int n __attribute__((unused))
-#define pr_info(...) ((void)0)
-#define pr_warn(...) ((void)0)
+static char logbuf[1024];
+#define pr_info(...) do { \
+	size_t off = strlen(logbuf); \
+	int n = snprintf(logbuf + off, sizeof(logbuf) - off, __VA_ARGS__); \
+	assert(n > 0 && (size_t)n < sizeof(logbuf) - off); \
+} while (0)
+#define pr_warn pr_info
 #define ASUS_WMI_DEVID_RSOC 0x00120057
 union acpi_object {
 	int type;
@@ -27,14 +32,20 @@ union acpi_object {
 struct acpi_object_list { int count; union acpi_object *pointer; };
 struct acpi_buffer { int length; void *pointer; };
 static struct {
-	unsigned char bytes[3];
+	unsigned char bytes[3], reply[2];
 	int reads, writes, last, error, ack;
-	bool match, method;
+	int checks;
+	bool match, method, missing;
 } mock;
-static bool px13_controller(acpi_handle *ec)
+static bool px13_lookup_ec(acpi_handle *ec)
 {
 	*ec = &mock;
-	return mock.match;
+	return !mock.missing;
+}
+static bool px13_controller(acpi_handle *ec)
+{
+	mock.checks++;
+	return mock.match && px13_lookup_ec(ec);
 }
 static bool acpi_has_method(acpi_handle ec, const char *name)
 {
@@ -51,7 +62,9 @@ static int acpi_evaluate_object(acpi_handle ec, const char *name,
 	assert(mock.reads < 3);
 	obj.buffer.type = mock.error == 2 ? ACPI_TYPE_INTEGER : ACPI_TYPE_BUFFER;
 	obj.buffer.length = mock.error == 3 ? 1 : 2;
-	obj.buffer.pointer = mock.error == 4 ? NULL : mock.bytes + mock.reads;
+	mock.reply[0] = mock.bytes[mock.reads];
+	mock.reply[1] = 8;
+	obj.buffer.pointer = mock.error == 4 ? NULL : mock.reply;
 	mock.reads++;
 	out->pointer = &obj;
 	return mock.error == 1;
@@ -69,13 +82,42 @@ static void msleep(int ms) { assert(ms == 250); }
 
 static void reset(int raw)
 {
+	logbuf[0] = 0;
 	mock = (typeof(mock)){ .bytes = {raw, raw, raw & 127}, .ack = 1,
 			       .match = true, .method = true };
 	px13_charge = true;
+	px13_charge_verified = false;
 }
 
 int main(void)
 {
+	int flags = -1;
+
+	reset(0xcb);
+	assert(px13_sample_ec(&flags) == -ENODEV && !mock.reads);
+	assert(px13_boot_limit(true) == 75);
+	mock.reads = mock.writes = logbuf[0] = 0;
+	assert(px13_sample_ec(&flags) == 0xcb && flags == 8);
+	assert(px13_sample_ec(&flags) == 0xcb && mock.checks == 1);
+	mock.missing = true;
+	assert(px13_sample_ec(&flags) == -ENODEV);
+	mock.missing = false;
+	mock.method = false;
+	assert(px13_sample_ec(&flags) == -ENODEV);
+	assert(mock.reads == 2 && !mock.writes && !logbuf[0]);
+	mock.match = false;
+	assert(px13_boot_limit(true) == 100 && mock.checks == 2);
+	assert(px13_sample_ec(&flags) == -ENODEV);
+	for (int error = 0; error <= 4; error++) {
+		reset(0);
+		assert(px13_boot_limit(true) == 100);
+		mock.reads = mock.writes = 0;
+		mock.error = error;
+		assert(px13_sample_ec(&flags) == -EIO && !mock.writes);
+	}
+	reset(0xcb);
+	mock.match = false;
+	assert(px13_sample_ec(&flags) == -ENODEV && !mock.reads && !mock.writes);
 	for (int raw = 0; raw < 256; raw++) {
 		reset(raw);
 		int target = raw & 127;
@@ -83,6 +125,12 @@ int main(void)
 			target = 100;
 		assert(px13_boot_limit(true) == target);
 		assert(mock.writes == 1 && mock.last == target);
+		assert(strstr(logbuf, "stage=first") && strstr(logbuf, "stage=second"));
+		if (raw == 0xd0) {
+			assert(strstr(logbuf, "REBC=d0,08 percent=80 bit7=1"));
+			assert(strstr(logbuf, "stage=verify REBC=50,08 percent=80 bit7=0"));
+			assert(mock.reads == 3);
+		}
 	}
 	for (int i = 0; i < 4; i++) {
 		reset(0xd0);
@@ -99,9 +147,11 @@ int main(void)
 	reset(0xd0);
 	mock.bytes[1] = 0xd5;
 	assert(px13_boot_limit(true) == 100);
+	assert(strstr(logbuf, "reason=invalid-or-inconsistent target=100"));
 	reset(0xd5);
 	mock.bytes[2] = 0xd5;
 	assert(px13_boot_limit(true) == -EIO && mock.writes == 1 && mock.last == 85);
+	assert(strstr(logbuf, "unconfirmed target=85"));
 	reset(0xd0);
 	mock.ack = 0;
 	assert(px13_boot_limit(true) == -EIO && mock.writes == 1);

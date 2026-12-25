@@ -1,4 +1,5 @@
 #include "trial.h"
+#include "JournalPanel.h"
 #include <KCModule>
 #include <KPluginFactory>
 #include <QListWidget>
@@ -130,7 +131,7 @@ public:
     }
 };
 
-class KeyboardModule final : public KCModule {
+class Q_DECL_HIDDEN KeyboardModule final : public KCModule {
     Q_OBJECT
     QListWidget *list;
     PercentBox *percent;
@@ -142,8 +143,17 @@ class KeyboardModule final : public KCModule {
     QCheckBox *custom;
     QString file, helper;
     Presets saved, draft;
+    px13::JournalPanel *journal;
     QTimer ticker;
     QElapsedTimer elapsed;
+    static void eventLog(const QString &message,bool error=false) {
+#if defined(PX13_SYSTEM) && !defined(PX13_MOCK)
+        px13::userEvent("keyboard",message,error);
+#else
+        Q_UNUSED(message)
+        Q_UNUSED(error)
+#endif
+    }
 
 #ifdef PX13_SYSTEM
     void request(QProcess *proc, QStringList args) {
@@ -170,8 +180,8 @@ class KeyboardModule final : public KCModule {
 #ifndef PX13_SYSTEM
         test->setEnabled(!draft.factory);
 #endif
-        setNeedsSave(draft!=saved);
-        setRepresentsDefaults(draft==Presets{});
+        setNeedsSave(draft!=saved || journal->dirty());
+        setRepresentsDefaults(draft==Presets{} && !journal->requested());
     }
     void rebuild() {
         QSignalBlocker block(list);
@@ -223,6 +233,7 @@ class KeyboardModule final : public KCModule {
     void startTrial() {
         const int n=draft.selected;
         if (codeFor(n)<0 || !QFileInfo(helper).isExecutable()) {
+            eventLog("Проба подсветки недоступна",true);
             finish("Не найдена программа для пробы. Проверьте локальную сборку.");
             return;
         }
@@ -233,6 +244,7 @@ class KeyboardModule final : public KCModule {
         auto *proc=new QProcess(QCoreApplication::instance());
         connect(proc,&QProcess::readyReadStandardOutput,this,[this,proc,n] {
             if (proc->readAllStandardOutput().contains("ACTIVE")) {
+                eventLog(QString("Начата проба подсветки %1%").arg(n));
                 elapsed.start();
                 ticker.setProperty("percent",n);
                 ticker.start();
@@ -242,11 +254,14 @@ class KeyboardModule final : public KCModule {
         connect(proc,&QProcess::errorOccurred,this,[this,proc](QProcess::ProcessError e) {
             if (e==QProcess::FailedToStart) {
                 finish("Не удалось запустить запрос прав через pkexec.");
+                eventLog("Не удалось запустить пробу подсветки",true);
                 proc->deleteLater();
             }
         });
         connect(proc,&QProcess::finished,proc,&QObject::deleteLater);
         connect(proc,&QProcess::finished,this,[this,n](int rc,QProcess::ExitStatus exit) {
+            eventLog(QString("Проба %1% завершена, код %2").arg(n).arg(rc),
+                     exit!=QProcess::NormalExit || (rc!=0 && rc!=126));
             if (exit==QProcess::NormalExit) {
                 switch (rc) {
                 case Restored: finish(QString("Проба %1 завершена. Исходная яркость восстановлена.").arg(draft.label(n))); return;
@@ -349,6 +364,13 @@ public:
         layout->addWidget(test,0,Qt::AlignHCenter);
         status=label("Для пробы KDE запросит права администратора.");
         status->setMinimumHeight(status->fontMetrics().lineSpacing()*3);
+        QString localMarker;
+#if !defined(PX13_SYSTEM) || defined(PX13_MOCK)
+        localMarker=file+".logging";
+#endif
+        journal=new px13::JournalPanel("keyboard","Подсветка клавиатуры",false,localMarker);
+        layout->addWidget(journal);
+        journal->changed=[this]{refresh();};
         layout->addStretch(1);
         ticker.setInterval(250);
         connect(&ticker,&QTimer::timeout,this,[this] {
@@ -375,8 +397,13 @@ public:
         connect(test,&QPushButton::clicked,this,&KeyboardModule::startTrial);
         load();
     }
-    void defaults() override { if (editor->isEnabled()) { draft=Presets{}; rebuild(); } }
+    void defaults() override {
+        journal->defaults();
+        if (editor->isEnabled()) draft=Presets{};
+        rebuild();
+    }
     void load() override {
+        journal->load();
 #ifdef PX13_SYSTEM
 #ifdef PX13_MOCK
         QFile input("led/px13_steps");
@@ -409,7 +436,7 @@ public:
                 saved={levels,chosen,false};
             }
         }
-        status->setText(active ? "Драйвер PX13 активен. Для изменений KDE запросит права администратора."
+        status->setText(active ? "Драйвер PX13 активен. Для изменения шагов Fn KDE запросит права администратора."
             : "Драйвер PX13 не активен. После установки перезагрузитесь с ядром 7.0.0-56-generic. Проверьте модель и версию BIOS.");
 #else
         QFile input(file);
@@ -422,28 +449,37 @@ public:
         rebuild();
     }
     void save() override {
+        if (draft==saved) {journal->saveUser(); refresh(); return;}
 #ifdef PX13_SYSTEM
         if (!editor->isEnabled()) {
             status->setText("Сейчас применение недоступно. Дождитесь окончания пробы или проверьте драйвер.");
-            setNeedsSave(draft!=saved);
+            setNeedsSave(draft!=saved || journal->dirty());
             return;
         }
         QStringList steps;
         for (int n:draft.values) steps << QString::number(n);
         const Presets pending=draft;
+        journal->freeze(true);
         auto *proc=new QProcess(QCoreApplication::instance());
         editor->setEnabled(false);
         test->setEnabled(false);
         status->setText("Ожидание подтверждения KDE…");
         connect(proc,&QProcess::errorOccurred,this,[this,proc](QProcess::ProcessError e) {
             if (e==QProcess::FailedToStart) {
+                journal->freeze(false);
                 finish("Ошибка запуска pkexec.");
+                eventLog("Не удалось запустить сохранение профиля",true);
                 refresh();
                 proc->deleteLater();
             }
         });
         connect(proc,&QProcess::finished,proc,&QObject::deleteLater);
         connect(proc,&QProcess::finished,this,[this,pending](int rc,QProcess::ExitStatus exit) {
+            journal->freeze(false);
+            if (exit==QProcess::NormalExit && !rc) journal->saveUser();
+            eventLog(QString("Профиль Fn · %1 · уровней %2 · код сохранения %3")
+                     .arg(pending.factory?"заводской":"пользовательский").arg(pending.values.size()).arg(rc),
+                     exit!=QProcess::NormalExit || (rc!=0 && rc!=126));
             if (exit==QProcess::NormalExit && !rc) {
                 saved=pending;
                 finish("Шаги Fn применены и сохранены.");
@@ -465,6 +501,7 @@ public:
             return;
         }
         saved=draft;
+        journal->saveUser();
         refresh();
 #endif
     }
