@@ -24,11 +24,12 @@ install -m 0644 patches/px13.patch "$src/patches/"
 install -m 0644 README.md SECURITY.md "$doc/"
 install -m 0644 upstream/GPL-2.0 "$doc/copyright"
 install -m 0644 build.sh check-abi.sh package.sh test*.c power-state.c *.h upstream.sha256 README.md SECURITY.md "$src/"
-install -m 0644 packaging/{control,preinst,postinst,postrm,test.sh} "$src/packaging/"
+install -m 0644 packaging/{control,preinst,postinst,postrm,test.sh,removal-test.sh} "$src/packaging/"
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"
 test -z "$(find "$stage/check" \( -type l -o -perm /6022 \) -print)"
+bash packaging/removal-test.sh "$stage/check/DEBIAN/postrm"
 bash packaging/test.sh "$stage/check"
 cp "$stage/$deb" ../dist/
 (cd ../dist && sha256sum "$deb" > "$deb.sha256" && sha256sum -c "$deb.sha256")

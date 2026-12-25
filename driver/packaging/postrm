@@ -3,12 +3,20 @@ set -eu
 case "$1" in
     remove|disappear)
         k=7.0.0-56-generic
-        if [ -f "/lib/modules/$k/kernel/drivers/platform/x86/asus-wmi.ko.zst" ]; then
-            depmod -a "$k"
-            stock="/lib/modules/$k/kernel/drivers/platform/x86/asus-wmi.ko.zst"
-            [ "$(modinfo -k "$k" -n asus_wmi)" -ef "$stock" ] || { echo "PX13: stock module not selected" >&2; exit 1; }
-            update-initramfs -u -k "$k"
+        base="/lib/modules/$k"
+        if [ ! -d "$base" ]; then
+            echo "PX13: no module tree for $k. Stock module not verified."
+            exit 0
         fi
+        stock="$base/kernel/drivers/platform/x86/asus-wmi.ko.zst"
+        if [ ! -f "$stock" ] || [ -L "$stock" ] ||
+           ! echo "6c24be806c5aa51df6ed8a20d862ec79ee53ef0dd4341c94a2224a532312f1c5  $stock" | sha256sum -c -; then
+            echo "PX13: missing or changed stock module. Check linux-modules-$k before reboot." >&2
+            exit 1
+        fi
+        depmod -a "$k"
+        [ "$(modinfo -k "$k" -n asus_wmi)" -ef "$stock" ] || { echo "PX13: stock module not selected" >&2; exit 1; }
+        update-initramfs -u -k "$k" || { echo "PX13: initramfs update failed. Repair before reboot." >&2; exit 1; }
         echo "PX13: reboot to return to the stock module."
         ;;
 esac

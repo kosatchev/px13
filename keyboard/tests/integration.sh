@@ -48,8 +48,10 @@ esac
 STUB
     chmod 755 "bin/$name"
 done
+empty=$(sha256sum "lib/modules/$k/kernel/drivers/platform/x86/asus-wmi.ko.zst" | cut -d' ' -f1)
 for hook in postinst postrm; do
-    sed -e 's@/lib/modules/@./lib/modules/@g' -e 's@depmod -a@./bin/depmod -a@g' \
+    sed -e "s/6c24be806c5aa51df6ed8a20d862ec79ee53ef0dd4341c94a2224a532312f1c5/$empty/g" \
+        -e 's@/lib/modules/@./lib/modules/@g' -e 's@depmod -a@./bin/depmod -a@g' \
         -e 's@modinfo -k@./bin/modinfo -k@g' -e 's@update-initramfs -u@./bin/update-initramfs -u@g' \
         "driver/DEBIAN/$hook" > "$hook"
 done
