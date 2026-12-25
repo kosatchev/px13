@@ -22,6 +22,7 @@ inline const fs::path dmi="/sys/class/dmi/id";
 inline constexpr char lockPath[]="/run/px13-battery.lock";
 inline const fs::path fullPath="/run/px13-battery.full";
 #endif
+inline const std::string syncPath=std::string(lockPath)+".sync";
 inline const fs::path thresholdPath=bat/"charge_control_end_threshold";
 
 inline std::string readLine(const fs::path &path) {

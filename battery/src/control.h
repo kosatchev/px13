@@ -60,7 +60,7 @@ template<class IO> struct Controller {
         log("stage=conflict BAT0=%d action=external-out-of-range",value);
         return true;
     }
-    void boot(bool resume=false) {
+    void boot(bool resume=false,int observed=-1) {
         Config c=io.load();
         log("stage=config enabled=%d saved=%d",int(c.enabled),c.limit);
         if (!c.enabled) return;
@@ -70,6 +70,10 @@ template<class IO> struct Controller {
         io.settle();
         // /run is cleared by a reboot, but survives suspend and service restarts.
         const int current=io.threshold();
+        if (observed>=0 && observed!=current) {
+            log("stage=conflict BAT0=%d action=changed-during-resume",current);
+            return;
+        }
         if (externalLimit(current)) return;
         const bool full=io.isFull();
         log("stage=restore temporary_full=%d",int(full));

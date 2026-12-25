@@ -25,7 +25,7 @@ start_watch() {
     pid=$!
     wait_for 'BAT0 watch ready' log
 }
-stop_watch() { kill "$pid"; wait "$pid" || true; }
+stop_watch() { kill -CONT "$pid" || true; kill "$pid"; wait "$pid" || true; }
 start_watch
 trap 'stop_watch' EXIT
 "$ctl" boot
@@ -42,6 +42,27 @@ start_watch
 "$ctl" resume
 test "$(cat "$limit")" = 100
 grep -qx 'on 77' config/battery.conf
+# The write arrived first, but resume gets the controller lock first.
+kill -STOP "$pid"
+echo 85 > "$limit"
+"$ctl" resume 2>resume.log
+grep -q 'skip-unconfirmed-sync' resume.log
+test "$(cat "$limit")" = 85
+kill -CONT "$pid"
+wait_for 'on 85' config/battery.conf
+wait_for 'PX13: BAT0 op=watch stage=watch saved=77 BAT0=85 action=imported' log
+test ! -f temporary-full
+kill -STOP "$pid"
+echo 88 > "$limit"
+(sleep .15; kill -CONT "$pid") &
+resume_pid=$!
+"$ctl" resume
+wait "$resume_pid"
+test "$(cat "$limit")" = 88
+grep -qx 'on 88' config/battery.conf
+echo 77 > "$limit"
+wait_for 'on 77' config/battery.conf
+"$ctl" full 'on 77'
 echo 45 > "$limit"
 wait_for "PX13: BAT0 op=watch stage=conflict BAT0=45 action=external-out-of-range" log
 test ! -e temporary-full

@@ -8,6 +8,7 @@
 #include <syslog.h>
 #endif
 #include <sys/inotify.h>
+#include <sys/file.h>
 #include <csignal>
 #include <iostream>
 #include <cstring>
@@ -19,7 +20,9 @@ class Watch {
     int fd=-1,threshold=-1,config=-1;
     bool enabled=false,paused=false;
     Timeline timeline;
-    void (*import)();
+    bool (*import)();
+    int syncFile=-1,syncWatch=-1;
+    bool imported=true;
 #ifndef PX13_FIXTURE
     sd_device_monitor *monitor=nullptr;
     sd_bus *bus=nullptr;
@@ -156,10 +159,11 @@ class Watch {
         ssize_t n=read(fd,buffer,sizeof(buffer));
         if (n<0 && (errno==EINTR || errno==EAGAIN)) return;
         require(n>0,"Ошибка чтения событий BAT0");
-        bool modified=false,detached=false,settings=false;
+        bool modified=false,detached=false,settings=false,barrier=false;
         for (ssize_t pos=0;pos<n;) {
             auto *event=reinterpret_cast<const inotify_event*>(buffer+pos);
             require(!(event->mask&IN_Q_OVERFLOW),"Переполнена очередь BAT0");
+            if (event->wd==syncWatch && (event->mask&IN_CLOSE_WRITE)) barrier=true;
             if (event->wd==threshold) {
                 detached|=event->mask&(IN_DELETE_SELF|IN_MOVE_SELF|IN_IGNORED);
                 modified|=event->mask&IN_MODIFY;
@@ -183,23 +187,32 @@ class Watch {
             attach();
         } else if (modified) {
             // Only a threshold write can enter the existing synchronization path.
-            import();
+            imported=import();
             sample("threshold-write");
         }
+        // Acknowledge only after prior BAT0 events on this same inotify queue.
+        // Our descriptor stays open, so truncation does not signal CLOSE_WRITE.
+        if (barrier && imported && threshold>=0 && !detached)
+            require(ftruncate(syncFile,0)==0,"Ошибка подтверждения синхронизации BAT0");
     }
 public:
-    explicit Watch(void (*adopt)()):import(adopt) {}
+    explicit Watch(bool (*adopt)()):import(adopt) {}
     ~Watch() {
         unsubscribe();
         sd_event_source_unref(retry);
         sd_event_source_unref(timer);
         sd_event_unref(loop);
         if (fd>=0) close(fd);
+        if (syncFile>=0) close(syncFile);
     }
     void run() {
         check(sd_event_default(&loop));
         fd=inotify_init1(IN_CLOEXEC|IN_NONBLOCK);
         require(fd>=0,"Не удалось создать inotify");
+        syncFile=open(syncPath.c_str(),O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
+        require(syncFile>=0 && flock(syncFile,LOCK_EX|LOCK_NB)==0,"Ошибка блокировки наблюдателя BAT0");
+        syncWatch=inotify_add_watch(fd,syncPath.c_str(),IN_CLOSE_WRITE);
+        require(syncWatch>=0,"Ошибка синхронизации наблюдателя BAT0");
         config=inotify_add_watch(fd,configPath.parent_path().c_str(),IN_CREATE|IN_DELETE|IN_MOVED_TO|IN_MOVED_FROM);
         if (config<0) report("event=config-watch-unavailable",true);
         check(sd_event_add_io(loop,nullptr,fd,EPOLLIN,[](sd_event_source *,int,uint32_t,void *ctx){

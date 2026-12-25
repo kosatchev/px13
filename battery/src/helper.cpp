@@ -35,8 +35,24 @@ struct Lock {
     ~Lock() {close(fd);}
 };
 
-// The kernel's initial 100% is not a userspace write. Never import on startup,
-// device creation or resume. React to successful writes to the attribute.
+// Wait outside the controller lock. The watcher needs it to import a pending
+// write. A timeout is a reason to skip restoration, never to guess its author.
+bool flushWrites() {
+    int fd=open(syncPath.c_str(),O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
+    if (fd<0) return errno==ENOENT;
+    if (flock(fd,LOCK_EX|LOCK_NB)==0) {
+        close(fd);
+        return true; // No running observer.
+    }
+    const bool sent=errno==EWOULDBLOCK && write(fd,"?",1)==1;
+    if (close(fd)!=0 || !sent) return false;
+    for (int i=0;i<100;++i) {
+        struct stat st{};
+        if (lstat(syncPath.c_str(),&st)==0 && S_ISREG(st.st_mode) && st.st_size==0) return true;
+        usleep(10000);
+    }
+    return false;
+}
 void watch(Device &dev) {
     dev.identify();
     Watch observer([]{
@@ -44,8 +60,10 @@ void watch(Device &dev) {
             Lock lock;
             Device device;
             Controller<Device>{device,audit}.importWrite();
+            return true;
         } catch (const std::exception &e) {
             audit("stage=error reason=%s",e.what());
+            return false;
         }
     });
     observer.run();
@@ -76,6 +94,16 @@ int main(int argc,char **argv) {
 #endif
         if (cmd=="watch" && argc==2) { watch(dev); return 0; }
         audit("stage=start");
+        int observed=-1;
+        if (cmd=="resume" && argc==2 && dev.load().enabled) {
+            dev.identify();
+            for (int i=0;i<40 && !dev.ready();++i) dev.settle();
+            observed=dev.threshold();
+            if (!flushWrites()) {
+                audit("stage=conflict action=skip-unconfirmed-sync");
+                return 0;
+            }
+        }
         Lock lock;
         if ((cmd=="diagnostics" && argc==3) || (cmd=="save-with-logging" && argc==5)) {
             const bool on=px13::loggingMode(argv[2]);
@@ -88,7 +116,7 @@ int main(int argc,char **argv) {
             audit("stage=request mode=%s",argv[2]);
             return 0;
         }
-        if ((cmd=="boot" || cmd=="resume") && argc==2) ctrl.boot(cmd=="resume");
+        if ((cmd=="boot" || cmd=="resume") && argc==2) ctrl.boot(cmd=="resume",observed);
         else if (cmd=="save" && argc==4) ctrl.save(Config::parse(argv[2]),Config::parse(argv[3]));
         else if ((cmd=="full" || cmd=="restore") && argc==3)
             ctrl.temporary(cmd=="full",Config::parse(argv[2]));
