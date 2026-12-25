@@ -126,6 +126,22 @@ int main(int argc, char **argv) {
         CHECK(read("led/px13_steps")=="12,67,100");
         CHECK(QFile::exists(marker) && logging->isChecked());
         CHECK(read("state/profile")=="12,67,100\n12\n");
+        auto resetDriver=[] {
+            QFile f("led/px13_steps");
+            CHECK(f.open(QIODevice::WriteOnly|QIODevice::Truncate) && f.write("factory")==7);
+        };
+        resetDriver();
+        module->load();
+        auto *restore=page->findChild<QPushButton *>("restoreSteps");
+        CHECK(restore && restore->isEnabled() && !custom->isChecked() && !module->needsSave());
+        logging->click();
+        module->save();
+        CHECK(read("led/px13_steps")=="factory" && read("state/profile")=="12,67,100\n12\n");
+        restore->click();
+        CHECK(module->needsSave() && box->value()==12 && read("led/px13_steps")=="factory");
+        module->save();
+        wait();
+        CHECK(read("led/px13_steps")=="12,67,100" && !module->needsSave());
         module->defaults();
         module->load();
         CHECK(box->value()==12);
@@ -134,6 +150,11 @@ int main(int argc, char **argv) {
         CHECK(read("led/brightness")=="85");
         module->defaults();
         CHECK(!custom->isChecked() && !add->isEnabled());
+        resetDriver();
+        module->load();
+        CHECK(!module->needsSave() && !module->representsDefaults());
+        module->defaults();
+        CHECK(module->needsSave());
         module->save();
         wait();
         CHECK(read("led/px13_steps")=="factory" && read("state/profile")=="factory\n33\n");

@@ -142,7 +142,30 @@ class Q_DECL_HIDDEN KeyboardModule final : public KCModule {
     QPushButton *test;
     QCheckBox *custom;
     QString file, helper;
-    Presets saved, draft;
+    Presets saved, draft, stored;
+    bool mismatch=false, forceSteps=false;
+#ifdef PX13_SYSTEM
+    QWidget *conflict;
+    QLabel *difference;
+    QPushButton *restore;
+    static bool readSteps(const QByteArray &csv,int chosen,Presets &result) {
+        Presets p;
+        if (csv!="factory") {
+            p.factory=false;
+            p.values.clear();
+            for (const auto &v:csv.split(',')) {
+                const int n=v.toInt();
+                if (v!=QByteArray::number(n) || codeFor(n)<0 ||
+                    (!p.values.isEmpty() && n<=p.values.last())) return false;
+                p.values.append(n);
+            }
+        }
+        p.selected=p.values.contains(chosen) ? chosen :
+            p.values.contains(defaultPercent) ? defaultPercent : p.values.first();
+        result=p;
+        return true;
+    }
+#endif
     px13::JournalPanel *journal;
     QTimer ticker;
     QElapsedTimer elapsed;
@@ -180,8 +203,8 @@ class Q_DECL_HIDDEN KeyboardModule final : public KCModule {
 #ifndef PX13_SYSTEM
         test->setEnabled(!draft.factory);
 #endif
-        setNeedsSave(draft!=saved || journal->dirty());
-        setRepresentsDefaults(draft==Presets{} && !journal->requested());
+        setNeedsSave(draft!=saved || forceSteps || journal->dirty());
+        setRepresentsDefaults(draft==Presets{} && (!mismatch || forceSteps) && !journal->requested());
     }
     void rebuild() {
         QSignalBlocker block(list);
@@ -313,6 +336,31 @@ public:
         layout->addWidget(preview);
         editor=new QWidget;
         auto *box=new QVBoxLayout(editor);
+#ifdef PX13_SYSTEM
+        conflict=new QWidget;
+        auto *choice=new QVBoxLayout(conflict);
+        difference=new QLabel;
+        difference->setWordWrap(true);
+        choice->addWidget(difference);
+        auto *buttons=new QHBoxLayout;
+        choice->addLayout(buttons);
+        restore=new QPushButton("Взять сохранённые");
+        restore->setObjectName("restoreSteps");
+        auto *keep=new QPushButton("Оставить активные");
+        keep->setObjectName("keepSteps");
+        buttons->addWidget(restore);
+        buttons->addWidget(keep);
+        box->addWidget(conflict);
+        conflict->hide();
+        auto select=[this](const Presets &steps) {
+            draft=steps;
+            forceSteps=true;
+            rebuild();
+            status->setText("Проверьте выбранные уровни и нажмите «Применить».");
+        };
+        connect(restore,&QPushButton::clicked,this,[this,select]{select(stored);});
+        connect(keep,&QPushButton::clicked,this,[this,select]{select(saved);});
+#endif
         custom=new QCheckBox("Пользовательские уровни Fn");
         custom->setObjectName("custom");
         box->addWidget(custom,0,Qt::AlignHCenter);
@@ -399,7 +447,10 @@ public:
     }
     void defaults() override {
         journal->defaults();
-        if (editor->isEnabled()) draft=Presets{};
+        if (editor->isEnabled()) {
+            draft=Presets{};
+            forceSteps=mismatch;
+        }
         rebuild();
     }
     void load() override {
@@ -410,32 +461,29 @@ public:
 #else
         QFile input("/sys/class/leds/asus::kbd_backlight/px13_steps");
 #endif
-        const bool active=input.open(QIODevice::ReadOnly);
+        QFile profile(file);
+        const bool exists=profile.exists();
+        const auto lines=profile.open(QIODevice::ReadOnly) ? profile.read(331).split('\n') : QList<QByteArray>{};
+        const int chosen=lines.value(1).toInt();
+        stored=Presets{};
+        const bool valid=!exists || (lines.size()==3 && lines.last().isEmpty() && profile.atEnd() &&
+            readSteps(lines.first(),chosen,stored) && stored.selected==chosen);
+        saved=valid ? stored : Presets{};
+        const bool active=input.open(QIODevice::ReadOnly) && readSteps(input.read(320).trimmed(),chosen,saved);
         test->setEnabled(active);
         editor->setEnabled(active);
-        saved=Presets{};
-        QFile profile(file);
-        const auto lines=profile.open(QIODevice::ReadOnly) ? profile.read(330).split('\n') : QList<QByteArray>{};
-        const auto csv=active ? input.read(320).trimmed() : lines.value(0);
-        if (csv=="factory") {
-            int chosen=lines.value(1).toInt();
-            if (saved.values.contains(chosen)) saved.selected=chosen;
-        } else if (!csv.isEmpty()) {
-            QList<int> levels;
-            for (auto v:csv.split(',')) {
-                const int n=v.toInt();
-                if (codeFor(n)<0 || (!levels.isEmpty() && n<=levels.last())) {
-                    levels.clear();
-                    break;
-                }
-                levels.append(n);
-            }
-            int chosen=lines.value(1).toInt();
-            if (!levels.isEmpty()) {
-                if (!levels.contains(chosen)) chosen=levels.contains(defaultPercent) ? defaultPercent : levels.first();
-                saved={levels,chosen,false};
-            }
-        }
+        forceSteps=false;
+        mismatch=active && (!valid || saved!=stored);
+        conflict->setVisible(mismatch);
+        restore->setEnabled(valid);
+        auto describe=[](const Presets &p) {
+            if (p.factory) return QString("заводские");
+            QStringList result;
+            for (int n:p.values) result<<QString::number(n)+"%";
+            return result.join(", ");
+        };
+        difference->setText(QString("Активные уровни — %1. Сохранённые — %2. Выберите список и нажмите «Применить».")
+            .arg(describe(saved),valid ? describe(stored) : QString("ошибка чтения")));
         status->setText(active ? "Драйвер PX13 активен. Для изменения шагов Fn KDE запросит права администратора."
             : "Драйвер PX13 не активен. После установки перезагрузитесь с ядром 7.0.0-56-generic. Проверьте модель и версию BIOS.");
 #else
@@ -449,11 +497,11 @@ public:
         rebuild();
     }
     void save() override {
-        if (draft==saved) {journal->saveUser(); refresh(); return;}
+        if (draft==saved && !forceSteps) {journal->saveUser(); refresh(); return;}
 #ifdef PX13_SYSTEM
         if (!editor->isEnabled()) {
             status->setText("Сейчас применение недоступно. Дождитесь окончания пробы или проверьте драйвер.");
-            setNeedsSave(draft!=saved || journal->dirty());
+            setNeedsSave(draft!=saved || forceSteps || journal->dirty());
             return;
         }
         QStringList steps;
@@ -481,7 +529,9 @@ public:
                      .arg(pending.factory?"заводской":"пользовательский").arg(pending.values.size()).arg(rc),
                      exit!=QProcess::NormalExit || (rc!=0 && rc!=126));
             if (exit==QProcess::NormalExit && !rc) {
-                saved=pending;
+                saved=stored=pending;
+                mismatch=forceSteps=false;
+                conflict->hide();
                 finish("Шаги Fn применены и сохранены.");
             } else if (rc==126 || rc==127) {
                 finish("Доступ не предоставлен. Изменения не сохранены.");
