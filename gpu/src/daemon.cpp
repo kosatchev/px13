@@ -91,7 +91,7 @@ template<class Hardware> struct Daemon {
     Config settings;
     int trial=0, inhibitor=-1;
     Input last;
-    std::string published;
+    std::string published,pauseReason;
     bool sleeping=false,paused=false;
     void uninhibit() {
         if (inhibitor>=0) close(inhibitor);
@@ -101,7 +101,8 @@ template<class Hardware> struct Daemon {
         cancel();
         uninhibit();
         paused=true;
-        report(std::string(e.what())+". Автоматика приостановлена до применения настроек или пробы.",true);
+        pauseReason=std::string(e.what())+". Автоматика приостановлена до применения настроек или пробы.";
+        report(pauseReason,true);
     }
     ~Daemon() {
         sd_device_monitor_unref(monitor);
@@ -196,7 +197,10 @@ template<class Hardware> struct Daemon {
                (cap ? std::to_string(cap)+" МГц" : "штатное управление"));
     }
     void refresh() noexcept {
-        if (paused) return;
+        if (paused) {
+            if (!sleeping) report(pauseReason);
+            return;
+        }
         try { sync(); }
         catch (const OwnershipLost &e) { lost(e); }
         catch (const std::exception &e) { fault(e.what()); }
@@ -225,6 +229,7 @@ template<class Hardware> struct Daemon {
                 check(sd_event_add_time_relative(loop,&timer,CLOCK_BOOTTIME,60000000,10000,timeout,this));
                 sync(cmd=="trial");
                 paused=false;
+                pauseReason.clear();
             } catch (const OwnershipLost &e) { lost(e); throw; }
             catch (...) { cancel(); if (paused) stop(); else refresh(); throw; }
         } else {
@@ -237,6 +242,7 @@ template<class Hardware> struct Daemon {
                 sync();
                 atomicFile(configFile,encode(settings));
                 paused=false;
+                pauseReason.clear();
                 if (px13::enabledAt(loggingPath)) std::cerr<<"event=profile-saved "<<encode(settings);
             } catch (const OwnershipLost &e) {
                 settings=before;
@@ -298,7 +304,7 @@ template<class Hardware> struct Daemon {
         if (!strcmp(name,login)) {
             d.uninhibit();
         }
-        if (*old) d.fault("Сервис питания перезапущен");
+        if (*old && !d.paused) d.fault("Сервис питания перезапущен");
         if (*next) d.refresh();
         return 0;
     }

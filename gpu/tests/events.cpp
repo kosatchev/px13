@@ -217,6 +217,14 @@ int main() {
         d.apply("save",encode(d.settings));
         CHECK(!d.paused && d.dev.s.high==1500);
     }
+    auto sleepSignal=[&](bool going) {
+        Message sig;
+        check(sd_bus_message_new_signal(d.bus,&sig.p,loginPath,manager,"PrepareForSleep"));
+        check(sd_bus_message_append(sig.p,"b",int(going)));
+        check(sd_bus_message_seal(sig.p,42,0));
+        check(sd_bus_message_rewind(sig.p,true));
+        Daemon<Fake>::sleepEvent(sig.p,&d,nullptr);
+    };
     for (auto cmd:{"trial","save","event"}) {
         d.dev.s=stock;
         int previous=d.dev.writes;
@@ -229,6 +237,12 @@ int main() {
             CHECK(rejected);
         }
         CHECK(d.dev.s==stock && d.dev.writes==previous && !d.timer && !d.dev.r);
+        const auto reason=readText(statusPath);
+        CHECK(reason.find("Стороннее управление")!=std::string::npos);
+        sleepSignal(true);
+        CHECK(d.sleeping && readText(statusPath).starts_with("Сон"));
+        sleepSignal(false);
+        CHECK(!d.sleeping && d.paused && readText(statusPath)==reason);
         d.refresh();
         CHECK(d.dev.s==stock && d.dev.writes==previous && d.inhibitor<0);
         d.apply("save",encode(d.settings));
