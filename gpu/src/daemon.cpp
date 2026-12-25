@@ -122,9 +122,9 @@ template<class Hardware> struct Daemon {
         timer=sd_event_source_unref(timer);
         trial=0;
     }
-    void stop() {
+    void stop(bool monitor=true) {
         cancel();
-        control.release();
+        control.release(monitor);
         uninhibit();
     }
     void fault(const char *text,bool error=true) noexcept {
@@ -357,7 +357,7 @@ template<class Hardware> struct Daemon {
         check(sd_bus_request_name(bus,service,0));
         refresh();
         int rc=sd_event_loop(loop);
-        stop();
+        stop(false);
         report("Служба остановлена");
         return rc ? 1 : 0;
     }
@@ -392,7 +392,7 @@ int main(int argc,char **argv) {
         require(argc==1 || (argc==2 && std::string(argv[1])=="--restore"),"Недопустимый вызов");
         int lock=open("/run/px13-gpu/lock",O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
         require(lock>=0 && !flock(lock,LOCK_EX|LOCK_NB),"Служба уже запущена или нет каталога /run");
-        if (argc==2) { d.stop(); d.report("Служба остановлена"); return 0; }
+        if (argc==2) { d.stop(false); d.report("Служба остановлена"); return 0; }
         return d.run();
     } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }
 }

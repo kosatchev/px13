@@ -194,6 +194,29 @@ int main() {
     conflict=false;
     d.refresh();
     CHECK(d.dev.s.high==1500);
+    for (int scenario:{0,1,2}) {
+        if (scenario==2) {
+            selected=2;
+            d.refresh();
+            d.apply("trial","1850");
+        }
+        d.dev.s=stock; // A different controller returned the GPU to auto.
+        const int before=d.dev.writes;
+        if (scenario==0) selected=2; // An unlimited profile.
+        if (scenario==1) {d.dev.ac=false; battery=true;} // Disabled source.
+        if (scenario==2) {
+            check(sd_event_source_set_time(d.timer,1));
+            check(sd_event_run(d.loop,1000000));
+        } else d.refresh();
+        CHECK(d.paused && !d.dev.r && !d.timer && d.inhibitor<0);
+        selected=0;
+        d.dev.ac=true;
+        battery=false;
+        d.refresh();
+        CHECK(d.dev.writes==before && d.dev.s==stock);
+        d.apply("save",encode(d.settings));
+        CHECK(!d.paused && d.dev.s.high==1500);
+    }
     for (auto cmd:{"trial","save","event"}) {
         d.dev.s=stock;
         int previous=d.dev.writes;

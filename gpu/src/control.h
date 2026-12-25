@@ -59,13 +59,20 @@ struct Record {
 // At most one outstanding transaction. Never adopt another program's manual mode.
 template<class IO> struct Control {
     IO &io;
-    void release() {
+    void release(bool monitor=false) {
         auto record=io.load();
         if (!record) return;
         auto r=*record;
         require(r.id==io.id() && valid(r.limit) && r.limit,"Неизвестный владелец лимита");
         auto s=io.state();
-        if (s==stock) { io.clear(); return; }
+        if (s==stock) {
+            io.clear();
+            // Idle recovery accepts an already restored GPU. During a live
+            // policy change only PX13's own reset may silently end ownership.
+            if (monitor && r.phase==active)
+                throw OwnershipLost("Стороннее управление вернуло GPU в auto");
+            return;
+        }
         require(r.phase>=starting && r.phase<=automatic,"Неизвестный этап транзакции");
         const State base{"manual",600,2900}, applied{"manual",600,r.limit};
         bool expected = (s==base && r.phase!=active) ||
@@ -92,7 +99,7 @@ template<class IO> struct Control {
     }
     void set(int cap,bool expectedAC) {
         require(valid(cap),"Лимит вне диапазона");
-        if (!cap || io.online()!=expectedAC) { release(); return; }
+        if (!cap || io.online()!=expectedAC) { release(true); return; }
         auto prev=io.load();
         if (prev && prev->phase==active) {
             const auto current=io.state();
@@ -103,7 +110,7 @@ template<class IO> struct Control {
             if (prev->limit==cap && prev->id==io.id() &&
                 current==State{"manual",600,cap}) return;
         }
-        release();
+        release(true);
         if (io.state()!=stock) throw OwnershipLost("GPU уже управляется другой программой");
         Record r{io.id(),cap,starting};
         io.save(r);
