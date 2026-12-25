@@ -22,6 +22,47 @@ static void activate(Capture<Device> &c,qint64 ms=0) {
 int main() {
     Settings s;
     {
+        Settings cfg;
+        cfg.perApp=cfg.menu=true;
+        cfg.layout.order={Menu::Item::Volume,Menu::Item::Windows,Menu::Item::Vertical,Menu::Item::Brightness};
+        static Menu::Model session;
+        static Settings config=cfg;
+        static Action result;
+        Device dev;
+        Capture pad(dev,cfg,[](Event e) {
+            result=session.consume(config,*Wire::readMotion(Wire::motion(e))).action;
+            return true;
+        });
+        activate(pad);
+        auto tap=[&](int t) {
+            CHECK(pad.frame(cfg.x,cfg.y,true,false,t));
+            CHECK(pad.frame(0,0,false,false,t+50));
+        };
+        auto turn=[&](int t) {
+            CHECK(pad.frame(cfg.x+300,cfg.y,true,false,t));
+            CHECK(pad.frame(cfg.x+150,cfg.y+250,true,false,t+10));
+            CHECK(pad.frame(0,0,false,false,t+20));
+        };
+        tap(1100); turn(1200); tap(1300); turn(1400);
+        CHECK(result==Action::NextWindow && dev.keys.empty());
+        tap(1500); turn(1600); // Pending selection must not be committed.
+        auto packet=Wire::encode(cfg,session.focusChanged(cfg,true));
+        int index=-1;
+        CHECK(packet[0]==7 && !session.visible() && !Wire::decode(packet));
+        auto next=Wire::decode(packet,sizeof(packet),&index);
+        CHECK(next && index==1 && *next==cfg);
+        pad.changeProfile(*next,index);
+        turn(1700);
+        CHECK(result==Action::NextWindow && dev.keys.empty() && pad.active());
+        pad.changeProfile(cfg,session.focusChanged(cfg,false));
+        turn(1800);
+        CHECK(result==Action::Louder && dev.keys.size()==1);
+        for (int bad:{-1,2,16,64}) {
+            packet[16]=bad;
+            CHECK(!Wire::decode(packet,sizeof(packet),&index));
+        }
+    }
+    {
         Settings next;
         next.perApp=true;
         auto wire=Wire::encode(next);

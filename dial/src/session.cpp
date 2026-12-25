@@ -35,13 +35,15 @@ class Agent final : public QObject, protected QDBusContext {
         if (id=="px13-dial-menu") return;
         // Never keep an unknown application's identifier. A change of focus
         // cancels the gesture even between two windows of the same app.
-        profileId=base.apps.contains(id) ? id : QString{};
+        const auto nextId=base.apps.contains(id) ? id : QString{};
+        const bool same=nextId==profileId && state==State::Active;
+        profileId=nextId;
         settings=base.forApp(profileId);
         settings.perApp=true;
         hideMenu();
-        menu.reset();
+        const int index=menu.focusChanged(settings,same);
         if (fd<0) return;
-        if (++pendingProfiles>64 || !sendProfile()) reconnect(300);
+        if (++pendingProfiles>64 || !sendProfile(index)) reconnect(300);
     }
     int fd=-1;
     QSocketNotifier *watch=nullptr;
@@ -159,8 +161,8 @@ class Agent final : public QObject, protected QDBusContext {
         closeSocket();
         if (!sleeping && settings.enabled) retry.start(delay);
     }
-    bool sendProfile() {
-        auto packet=Wire::encode(settings);
+    bool sendProfile(int selection=0) {
+        auto packet=Wire::encode(settings,selection);
         return send(fd,packet.data(),Wire::bytes(packet),MSG_NOSIGNAL)==ssize_t(Wire::bytes(packet));
     }
     void attach() {

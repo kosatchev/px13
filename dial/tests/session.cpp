@@ -35,10 +35,10 @@ static bool ready(int fd) {
     pollfd f{fd,POLLIN,0};
     return poll(&f,1,2000)>0;
 }
-static void expect(int fd,const Settings &s) {
+static void expect(int fd,const Settings &s,int index=0) {
     Wire::Profile packet{};
     CHECK(ready(fd) && recv(fd,packet.data(),sizeof(packet),MSG_TRUNC)==ssize_t(Wire::bytes(Wire::encode(s))));
-    CHECK(packet==Wire::encode(s));
+    CHECK(packet==Wire::encode(s,index));
 }
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
@@ -143,10 +143,20 @@ int main(int argc,char **argv) {
             auto msg=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,"AppChanged");
             CHECK(other.call(msg<<QString("unknown"),QDBus::Block,500).type()==QDBusMessage::ReplyMessage);
         }
+        // Confirm the second sector in group one, then change window
+        // without changing the common profile.
+        for (auto g:{Gesture::Tap,Gesture::Tap,Gesture::Clockwise,Gesture::Tap}) {
+            auto e=Wire::motion({g});
+            CHECK(send(fd,e.data(),e.size(),MSG_NOSIGNAL)==ssize_t(e.size()));
+        }
+        QThread::msleep(150);
+        focus("unknown");
+        expect(fd,common,1);
+        auto ack=Wire::State::ProfileApplied;
+        CHECK(send(fd,&ack,1,MSG_NOSIGNAL)==1);
         focus("px13-dial-menu");
         focus("Firefox.desktop");
         expect(fd,specific);
-        auto ack=Wire::State::ProfileApplied;
         CHECK(send(fd,&ack,1,MSG_NOSIGNAL)==1);
         focus("firefox");
         expect(fd,specific);

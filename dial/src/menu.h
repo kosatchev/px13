@@ -40,6 +40,18 @@ public:
     bool visible() const { return open; }
     View view() const { return list; }
     void reset() { *this=Model{}; }
+    // Preserve the last confirmed selection, never an unconfirmed highlight.
+    int focusChanged(const Settings &s,bool sameProfile) {
+        const auto &order=s.layout.order;
+        auto it=std::find(order.begin(),order.end(),selected);
+        const int index=sameProfile && s.menu && it!=order.end() ? int(it-order.begin()) : 0;
+        restore(s,index);
+        return index;
+    }
+    void restore(const Settings &s,int index) {
+        reset();
+        if (s.menu && index>=0 && index<4) selected=s.layout.order[index];
+    }
     Event consume(const Settings &s,Event e) {
         if (e.gesture==Gesture::Tap) e.action=s.tap;
         if (e.gesture==Gesture::LongTap) e.action=s.longTap;

@@ -16,11 +16,11 @@ void interrupt(int) { stopped=1; }
 bool notify(State state) {
     return send(peer,&state,sizeof(state),MSG_NOSIGNAL|MSG_DONTWAIT)==sizeof(state);
 }
-std::optional<Settings> profile() {
+std::optional<Settings> profile(int *selection=nullptr) {
     Wire::Profile packet{};
     const auto bytes=recv(peer,packet.data(),sizeof(packet),MSG_TRUNC|MSG_DONTWAIT);
     if (bytes<=0) return {};
-    return Wire::decode(packet,size_t(bytes));
+    return Wire::decode(packet,size_t(bytes),selection);
 }
 qint64 now() {
     timespec ts{};
@@ -71,9 +71,10 @@ State run(Seat::Guard &guard,libevdev *dev,Sink &sink,Settings settings) {
             checked=ms;
         }
         if (fds[0].revents&POLLIN) {
-            auto next=profile();
+            int index=0;
+            auto next=profile(&index);
             if (next && settings.perApp && next->perApp && next->light==settings.light) {
-                capture.changeProfile(*next);
+                capture.changeProfile(*next,index);
                 if (!notify(State::ProfileApplied)) break;
             } else {
                 if (!next || needsReopen(settings,*next)) {result=State::Invalid;break;}

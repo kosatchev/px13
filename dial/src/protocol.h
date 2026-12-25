@@ -19,27 +19,32 @@ enum class State : uint8_t {
 // Local, fixed-size messages. No paths, raw input, HID data or arbitrary key codes.
 using Profile=std::array<int32_t,19>;
 inline size_t bytes(const Profile &p) { return (p[0]>=4 ? 19 : 18)*sizeof(int32_t); }
-inline Profile encode(const Settings &s) {
+// v7 is only needed when the agent restores a non-default menu selection
+// on a focus boundary. Older profile packets retain their original meaning.
+inline Profile encode(const Settings &s,int index=0) {
     const bool v6=s.perApp || s.acceleration>1;
-    const int flags=int(s.swipeToActivate)|(int(s.perApp)<<1)|((s.acceleration-1)<<2);
-    return {v6 ? 6 : s.extended() ? 5 : s.menu ? 4 : 3,s.step,s.tapMs,s.holdMs,s.idleSec,s.x,s.y,s.diameter,s.center,s.longMs,
+    const bool v7=s.perApp && s.menu && index>0 && index<4;
+    const int flags=(v7 ? index<<4 : 0)|int(s.swipeToActivate)|(int(s.perApp)<<1)|((s.acceleration-1)<<2);
+    return {v7 ? 7 : v6 ? 6 : s.extended() ? 5 : s.menu ? 4 : 3,s.step,s.tapMs,s.holdMs,s.idleSec,s.x,s.y,s.diameter,s.center,s.longMs,
             int(s.clockwise),int(s.counter),int(s.tap),int(s.longTap),int(s.light),int(s.exitArea),
             flags,s.exitHoldMs,s.menu ? s.layout.encode() : (s.extended() || v6) ? -1 : 0};
 }
-inline std::optional<Settings> decode(const Profile &p,size_t bytes) {
+inline std::optional<Settings> decode(const Profile &p,size_t bytes,int *selection=nullptr) {
     // Sessions started before a package upgrade still send 15 or 16 words.
     if (!(p[0]==1 && bytes==15*sizeof(int32_t)) &&
         !(p[0]==2 && bytes==16*sizeof(int32_t)) &&
         !(p[0]==3 && bytes==18*sizeof(int32_t)) &&
-        !((p[0]>=4 && p[0]<=6) && bytes==sizeof(Profile))) return {};
+        !((p[0]>=4 && p[0]<=7) && bytes==sizeof(Profile))) return {};
     if (p[14]!=0 && p[14]!=1) return {};
     Settings s;
     // Version 1 had no exit mode field and always exited on an outside touch.
     s.exitArea=p[0]>=2 ? ExitArea(p[15]) : ExitArea::Outside;
-    if (p[0]>=3 && (p[16]<0 || p[16]>15 || (p[16]>1)!=(p[0]==6))) return {};
-    if (p[0]==6) {
+    if (p[0]==7) {
+        if (!selection || p[16]<16 || p[16]>63 || !(p[16]&2) || p[18]==-1) return {};
+    } else if (p[0]>=3 && (p[16]<0 || p[16]>15 || (p[16]>1)!=(p[0]==6))) return {};
+    if (p[0]>=6) {
         s.perApp=p[16]&2;
-        s.acceleration=1+(p[16]>>2);
+        s.acceleration=1+((p[16]>>2)&3);
     }
     s.menu=p[0]==4 || (p[0]>=5 && p[18]!=-1);
     if (s.menu && !s.layout.decode(p[18])) return {};
@@ -50,6 +55,7 @@ inline std::optional<Settings> decode(const Profile &p,size_t bytes) {
     s.clockwise=Action(p[10]); s.counter=Action(p[11]);
     s.tap=Action(p[12]); s.longTap=Action(p[13]); s.light=p[14];
     if (!s.valid() || (p[0]<6 && s.extended()!=(p[0]==5))) return {};
+    if (selection) *selection=p[0]==7 ? p[16]>>4 : 0;
     return s;
 }
 inline std::optional<Settings> decode(const Profile &p) { return decode(p,bytes(p)); }

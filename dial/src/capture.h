@@ -42,8 +42,8 @@ public:
         menu.reset();
         return output.stop() && ok;
     }
-    void changeProfile(const Settings &next) {
-        menu.reset();
+    void changeProfile(const Settings &next,int index=0) {
+        menu.restore(next,index);
         settings=next;
         dial.changeProfile(next);
     }
