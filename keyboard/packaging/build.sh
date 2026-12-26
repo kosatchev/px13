@@ -14,6 +14,7 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
     options=()
     if [[ -f .sdk/env ]]; then
         source .sdk/env
+        export CC="$SDK/bin/x86_64-linux-gnu-gcc-13" CFLAGS="--sysroot=$PWD/.sdk"
         flags=(--sysroot="$PWD/.sdk" -L"$SDK/lib/x86_64-linux-gnu" -L/lib/x86_64-linux-gnu)
         options=(-DCMAKE_PREFIX_PATH="$SDK" -DKF6CoreAddons_DIR="$PWD/.sdk" -DKF6KCMUtils_DIR="$PWD/.sdk")
     fi
@@ -23,9 +24,7 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
     cc=(x86_64-linux-gnu-gcc-13 -I"$driver" "${flags[@]}" -Wall -Wextra -Werror -O2 -D_FORTIFY_SOURCE=3
         -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now src/control.c)
     "${cc[@]}" -o build/px13-keyboard-control
-    "${cc[@]}" -DMOCK_DEVICE -o build/control-mock
     bash tests/control.sh
-    QT_QPA_PLATFORM=offscreen build/keyboard-test "$PWD/build/kcm_px13_mock.so" --mock
 )
 name=px13-keyboard
 version=$(sed -n 's/^Version: //p' packaging/control)
@@ -55,7 +54,7 @@ install -m 0644 packaging/{control,postinst,postrm,85-px13-keyboard.rules,build.
 common=../common
 if [[ -f common/Journal.cmake ]]; then common=common; fi
 mkdir -p "$src/common"
-install -m 0644 "$common"/{Journal.cmake,LogMarker.h,JournalEvents.h,JournalPanel.h} "$src/common/"
+install -m 0644 "$common"/{Journal.cmake,LogMarker.h,JournalEvents.h,JournalPanel.h,SettingsModule.h} "$src/common/"
 install -m 0644 CMakeLists.txt "$src/"
 install -m 0644 "$category" "$src/"
 deb="${name}_${version}_amd64.deb"

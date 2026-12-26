@@ -126,6 +126,24 @@ int main(int argc, char **argv) {
         CHECK(read("led/px13_steps")=="12,67,100");
         CHECK(QFile::exists(marker) && logging->isChecked());
         CHECK(read("state/profile")=="12,67,100\n12\n");
+        // Force a reset before delivery of the asynchronous completion.
+        // No timing or host authorization dialog is needed.
+        box->setValue(10);
+        module->save();
+        CHECK(!trial->isEnabled());
+        module->load();
+        CHECK(!trial->isEnabled() && !logging->isEnabled());
+        module->defaults();
+        module->save();
+        wait();
+        CHECK(!module->needsSave() && box->value()==10);
+        CHECK(read("led/px13_steps")=="10,67,100" && logging->isChecked());
+        module->save();
+        CHECK(trial->isEnabled() && read("led/px13_steps")=="10,67,100");
+        box->setValue(12);
+        module->save();
+        wait();
+        CHECK(!module->needsSave());
         // A second editor added 50% while this page was still open.
         auto replaceFile=[](const char *name,const QByteArray &data) {
             QFile f(name);
@@ -187,8 +205,11 @@ int main(int argc, char **argv) {
         module->load();
         CHECK(box->value()==12);
         trial->click();
+        module->load();
+        CHECK(!trial->isEnabled() && !logging->isEnabled());
+        trial->click();
         wait();
-        CHECK(read("led/brightness")=="85");
+        CHECK(read("led/brightness")=="85" && box->value()==12 && !module->needsSave());
         module->defaults();
         CHECK(!custom->isChecked() && !add->isEnabled());
         resetDriver();
