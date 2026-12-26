@@ -5,6 +5,8 @@
 #include <QDBusMessage>
 #include <QDBusError>
 #include <QApplication>
+#include <QElapsedTimer>
+#include <QThread>
 #include <iostream>
 
 #define CHECK(x) do { if (!(x)) {fprintf(stderr,"Line %d: %s\n",__LINE__,#x); std::_Exit(1);} } while (false)
@@ -41,6 +43,44 @@ int main(int argc,char **argv) {
         app.processEvents();
     }
     CHECK(updates==2);
+    {
+        const auto dir=QDir::current().filePath("settings/px13");
+        const auto marker=dir+"/keyboard-logging";
+        JournalPanel first("keyboard","Keyboard",false,marker),second("keyboard","Keyboard",false,marker);
+        auto *toggle=second.findChild<QCheckBox *>("logging");
+        CHECK(toggle && !first.requested() && !QDir(dir).exists());
+        int notifications=0;
+        first.changed=[&]{++notifications;};
+        auto expect=[&](bool on) {
+            QElapsedTimer clock;
+            clock.start();
+            while (first.requested()!=on && clock.elapsed()<1000) {
+                app.processEvents();
+                QThread::msleep(5);
+            }
+            CHECK(first.requested()==on && !first.dirty());
+        };
+        for (bool on:{true,false}) {
+            toggle->click();
+            CHECK(second.saveUser());
+            expect(on);
+        }
+        CHECK(notifications==2);
+        CHECK(QDir().rmdir(dir));
+        app.processEvents();
+        toggle->click();
+        CHECK(second.saveUser());
+        expect(true);
+        CHECK(notifications==3);
+        first.defaults();
+        CHECK(first.dirty() && !first.requested());
+        toggle->click();
+        CHECK(second.saveUser());
+        app.processEvents();
+        CHECK(first.dirty() && !first.requested() && notifications==3);
+        first.load();
+        CHECK(!first.dirty() && !first.requested());
+    }
     two->click();
     g.freeze(true);
     g.freeze(false);

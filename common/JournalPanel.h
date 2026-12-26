@@ -103,8 +103,29 @@ class Q_DECL_HIDDEN JournalPanel final : public QWidget {
         QTimer::singleShot(10000,p,[p]{if (p->state()!=QProcess::NotRunning) p->kill();});
         p->start("/usr/bin/journalctl",journalArgs(id));
     }
+    void watchMarker() {
+        // A second editor may create the settings directory for the first
+        // time. Watch the closest existing parent without creating anything.
+        QString path=QFileInfo(marker).absolutePath();
+        QStringList missing;
+        while (!QDir(path).exists()) {
+            const auto parent=QFileInfo(path).absolutePath();
+            if (parent==path) return;
+            missing.prepend(path);
+            path=parent;
+        }
+        // Check descendants again after subscribing to their parent to
+        // cover a mkdir racing with addPath(). Keep only one watch.
+        missing.prepend(path);
+        for (const auto &dir:missing) {
+            const auto previous=changes.directories();
+            if (previous.contains(dir)) continue;
+            if (!QDir(dir).exists() || !changes.addPath(dir)) break;
+            if (!previous.isEmpty()) changes.removePaths(previous);
+        }
+    }
     void syncMarker() {
-        if (dirty()) return;
+        if (dirty()) {watchMarker();return;}
         const bool previous=saved;
         load();
         if (previous!=saved && changed) changed();
@@ -121,11 +142,10 @@ public:
         if (!busy) syncMarker();
     }
     void load() {
+        watchMarker();
         saved=enabledAt(marker.toStdString());
         enabled->setChecked(saved);
         notice->hide();
-        auto dir=QFileInfo(marker).absolutePath();
-        if (changes.directories().isEmpty() && QDir(dir).exists()) changes.addPath(dir);
     }
     void defaults() { enabled->setChecked(false); notice->hide(); }
     bool confirm() {
