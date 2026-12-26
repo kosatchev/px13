@@ -176,7 +176,15 @@ template<class IO> struct Controller {
             io.stageSave(0);
         }
         if (externalLimit(value)) return;
-        if (value==100 && (io.isFull() || io.pending())) {
+        if (value==100 && io.pending()) {
+            // Failed readback only protects the helper's own notification.
+            // A confirmed full charge has a separate, persistent marker.
+            require(io.threshold()==value,"Одновременная смена порога");
+            io.clearPendingFull();
+            log("stage=watch saved=%d BAT0=100 action=skip-unconfirmed-full",c.limit);
+            return;
+        }
+        if (value==100 && io.isFull()) {
             log("stage=watch saved=%d BAT0=100 action=keep-temporary",c.limit);
             return;
         }

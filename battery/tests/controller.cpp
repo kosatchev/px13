@@ -85,7 +85,7 @@ int main(){
         ctrl.importWrite();
         CHECK(device.saved.limit==goal);
     }
-    for (int failRead:{2,3}) {
+    for (int failRead:{2,3}) for (bool repeat:{false,true}) {
         Outage device;
         device.saved={true,80};
         device.now=80;
@@ -96,9 +96,14 @@ int main(){
         CHECK(device.pending()==(failRead==3));
         device.failRead=0;
         ctrl.importWrite();
-        CHECK(device.saved.limit==80);
+        CHECK(device.saved.limit==80 && !device.pending());
+        if (repeat) {
+            device.now=100;
+            ctrl.importWrite();
+            CHECK(device.saved.limit==100);
+        }
         ctrl.boot(true);
-        CHECK(device.now==80 && !device.pending() && !device.full);
+        CHECK(device.now==(repeat ? 100 : 80) && !device.pending() && !device.full);
     }
     {
         Fake bat;

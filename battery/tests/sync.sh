@@ -119,6 +119,23 @@ for goal in 90 100; do
     "$ctl" restore 'on 80' "$goal"
     test "$(cat "$limit")" = 80
 done
+# Lose readback of a temporary full charge on a continuously attached
+# watcher. Only the helper's own notification should be ignored.
+"$ctl" full 'on 80' 80 2>partial-full.log &
+saving=$!
+wait_for 100 "$limit"
+echo 0 > BAT0/present
+if wait "$saving"; then exit 1; fi
+echo 1 > BAT0/present
+wait_for 'PX13: BAT0 op=watch stage=watch saved=80 BAT0=100 action=skip-unconfirmed-full' log
+test ! -e temporary-full.pending && test ! -e temporary-full
+grep -qx 'on 80' config/battery.conf
+echo 100 1<>"$limit"
+wait_for 'on 100' config/battery.conf
+"$ctl" resume
+test "$(cat "$limit")" = 100
+echo 80 > "$limit"
+wait_for 'on 80' config/battery.conf
 # A new inotify queue cannot contain an earlier helper's write. Simulate
 # losing readback with no watcher, then writing the same value after attach.
 for goal in 90 100; do

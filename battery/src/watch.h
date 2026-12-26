@@ -188,8 +188,14 @@ class Watch {
     }
     void receive() {
         alignas(inotify_event) char buffer[4096];
-        ssize_t n=read(fd,buffer,sizeof(buffer));
-        if (n<0 && (errno==EINTR || errno==EAGAIN)) return;
+        ssize_t n;
+        {
+            // Do not split a helper's truncate and write into two imports.
+            // Both notifications must be queued before consuming its guard.
+            Lock lock;
+            n=read(fd,buffer,sizeof(buffer));
+            if (n<0 && (errno==EINTR || errno==EAGAIN)) return;
+        }
         require(n>0,"Ошибка чтения событий BAT0");
         bool modified=false,detached=false,settings=false,barrier=false;
         for (ssize_t pos=0;pos<n;) {
