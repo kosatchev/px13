@@ -316,8 +316,8 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         const auto s=values();
         QString message;
         if (damagedApps)
-            message=replaceApps->isChecked() ? "«Применить» заменит повреждённый список профилей текущим." :
-                "Не удалось прочитать профили приложений. Проверьте px13dialrc или импортируйте резервную копию. Запуск приостановлен.";
+            message=replaceApps->isChecked() ? "«Применить» запишет показанные настройки и профили вместо повреждённых." :
+                "Часть настроек DialPad повреждена. Проверьте восстановленные назначения или импортируйте копию. Запуск приостановлен.";
         else if (s.enabled!=saved.enabled)
             message=s.enabled ? "Нажмите «Применить», чтобы включить DialPad." :
                                 "Нажмите «Применить», чтобы выключить DialPad.";
@@ -661,7 +661,7 @@ public:
         status->setAlignment(Qt::AlignCenter);
         status->setWordWrap(true);
         root->addWidget(status);
-        replaceApps=new QCheckBox("Заменить повреждённый список профилей при применении");
+        replaceApps=new QCheckBox("Заменить повреждённые настройки при применении");
         replaceApps->setObjectName("replaceDamagedProfiles");
         root->addWidget(replaceApps,0,Qt::AlignHCenter);
         replaceApps->hide();
@@ -912,7 +912,7 @@ public:
         if (auto error=profileError(s); !error.isEmpty()) {hint->setText(error);setNeedsSave(true);return;}
         if (s==saved && !replaceApps->isChecked()) {journal->saveUser(); refresh(); return;}
         if (damagedApps && !replaceApps->isChecked()) {
-            hint->setText("Сначала восстановите профили или подтвердите замену повреждённого списка.");
+            hint->setText("Сначала восстановите настройки или подтвердите замену повреждённых данных.");
             setNeedsSave(true);
             return;
         }

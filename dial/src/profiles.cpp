@@ -96,7 +96,20 @@ QByteArray saveApps(const Settings &s) {
 bool loadApps(Settings &s,const QByteArray &data) {
     if (data.isEmpty() || data.size()>maxBytes) return false;
     auto doc=QJsonDocument::fromJson(data);
-    return doc.isObject() && readApps(s,doc.object());
+    if (!doc.isObject()) return false;
+    const auto obj=doc.object();
+    if (readApps(s,obj)) return true;
+    // Salvage intact entries for the editor only. Import remains all-or-nothing.
+    s.apps.clear();
+    for (auto i=obj.begin();i!=obj.end() && s.apps.size()<limit;++i) {
+        Profile p;
+        if (!validId(i.key()) || !decode(i.value().toObject(),p)) continue;
+        auto effective=s;
+        effective.apps.clear();
+        p.apply(effective);
+        if (effective.valid()) s.apps.insert(i.key(),p);
+    }
+    return false;
 }
 QByteArray serialize(const Settings &s) {
     if (!s.valid() || !Profile::from(s).valid()) return {};

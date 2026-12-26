@@ -1,4 +1,5 @@
 #include "profiles.h"
+#include "shortcut.h"
 #include <KConfig>
 #include <KConfigGroup>
 #include <QDir>
@@ -103,7 +104,7 @@ Settings Settings::load(bool *damagedApps)
     s.invertVertical=group.readEntry("InvertVertical",false);
     s.invertHorizontal=group.readEntry("InvertHorizontal",false);
     for (int i=0;i<4;i++) s.shortcuts[i]=group.readEntry(QString("Shortcut%1").arg(i),0);
-    s.layout.decode(group.readEntry("MenuLayout",s.layout.encode()));
+    bool damaged=!s.layout.decode(group.readEntry("MenuLayout",s.layout.encode()));
     s.light=group.readEntry("Light",s.light);
     s.enabled=group.readEntry("Enabled",false);
     s.autoStart=group.readEntry("AutoStart",false);
@@ -117,11 +118,31 @@ Settings Settings::load(bool *damagedApps)
             if (id==QLatin1String(choices[i].id)) s.*b.member=Action(i);
     }
     s.shortcuts=Profile::from(s).shortcuts;
-    const bool damaged=group.hasKey("ApplicationsV1") &&
+    // Validate common settings independently so a bad shortcut cannot
+    // silently discard unrelated application assignments.
+    if (!Profile::from(s).valid()) {
+        damaged=true;
+        const Settings defaults;
+        int i=0;
+        for (auto b:bindings) {
+            if (s.*b.member==Action::Shortcut && !Shortcut::parse(s.shortcuts[i]).size) {
+                s.*b.member=defaults.*b.member;
+                s.shortcuts[i]=0;
+            }
+            ++i;
+        }
+    }
+    if (!s.valid()) {
+        damaged=true;
+        auto common=Profile::from(s);
+        s=Settings{};
+        common.apply(s);
+    }
+    damaged|=group.hasKey("ApplicationsV1") &&
         !Profiles::loadApps(s,group.readEntry("ApplicationsV1",QByteArray{}));
     if (damagedApps) *damagedApps=damaged;
     if (damaged) s.enabled=false; // Never silently run common bindings for every app.
-    return s.valid() && Profile::from(s).valid() ? s : Settings{};
+    return s;
 }
 
 bool Settings::save(bool replaceDamaged) const
