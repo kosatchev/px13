@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "device.h"
+#include "request.h"
 #include <sys/file.h>
 #include <syslog.h>
 #include <cstdarg>
@@ -33,6 +34,8 @@ struct Lock {
         }
     }
     ~Lock() {close(fd);}
+    Lock(const Lock &)=delete;
+    Lock &operator=(const Lock &)=delete;
 };
 
 // Wait outside the controller lock. The watcher needs it to import a pending
@@ -56,6 +59,53 @@ Sync flushWrites() {
     }
     return Sync::timeout;
 }
+void execute(const Request &r,Device &dev) {
+    // Serialize callers of flushWrites. The observer only takes the second
+    // lock so it can still import changes while a request is waiting.
+    Lock requestLock((std::string(lockPath)+".request").c_str());
+    Controller<Device> ctrl{dev,audit};
+    const bool waking=r.action==Action::resume && dev.load().enabled;
+    int observed=-1;
+    auto sync=Sync::gap;
+    if (waking || r.changesThreshold()) {
+        dev.identify();
+        if (waking) ctrl.waitReady();
+        observed=dev.threshold();
+        require(r.shown<0 || r.shown==observed,"Порог изменён извне. Обновите страницу");
+        if (waking || r.expected.enabled) sync=flushWrites();
+        if (sync==Sync::timeout) {
+            audit("stage=conflict action=skip-unconfirmed-sync");
+            if (waking) return;
+            throw std::runtime_error("Нет подтверждения синхронизации BAT0. Повторите после обновления страницы");
+        }
+    }
+
+    Lock lock;
+    if (r.logging.value_or(false)) dev.identify();
+    if (r.changesThreshold() && r.expected.enabled && (r.action==Action::full || r.shown<0))
+        require(observed==dev.confirmed(r.expected),"Порог отличается от сохранённого. Обновите страницу или верните порог");
+    switch (r.action) {
+    case Action::boot: ctrl.boot(); break;
+    case Action::resume:
+        if (waking) ctrl.boot(true,observed,sync==Sync::confirmed);
+        else audit("stage=config enabled=0");
+        break;
+    case Action::diagnostics:
+        diagnosticsAt(diagnosticPath,*r.logging);
+        audit("stage=request mode=%s",*r.logging ? "on" : "off");
+        break;
+    case Action::full:
+    case Action::restore:
+        ctrl.temporary(r.action==Action::full,r.expected,observed);
+        break;
+    case Action::save: {
+        auto save=[&]{ctrl.save(r.next,r.expected,observed);};
+        if (r.logging) px13::saveWithLogging(diagnosticPath,*r.logging,save);
+        else save();
+        break;
+    }
+    }
+}
 void watch(Device &dev) {
     dev.identify();
     Watch observer([]{
@@ -75,7 +125,7 @@ void watch(Device &dev) {
             const auto c=io.load();
             // The profile and verified temporary marker are our last confirmed
             // target. A fresh watch has no evidence about earlier changes.
-            return !c.enabled || io.threshold()==(io.isFull() ? 100 : c.limit);
+            return !c.enabled || io.threshold()==io.confirmed(c);
         } catch (...) { return false; }
     });
     observer.run();
@@ -84,7 +134,6 @@ void watch(Device &dev) {
 int main(int argc,char **argv) {
     try {
         Device dev;
-        Controller<Device> ctrl{dev,audit};
         require(argc>=2,"Нужна команда");
         const std::string cmd=argv[1];
         if (cmd=="check" && argc==2) {
@@ -98,69 +147,14 @@ int main(int argc,char **argv) {
 #ifndef PX13_FIXTURE
         require(geteuid()==0,"Нужны права администратора");
 #endif
-        require(cmd=="boot" || cmd=="resume" || cmd=="watch" || cmd=="save" ||
-                cmd=="full" || cmd=="restore" || cmd=="diagnostics" || cmd=="save-with-logging","Неизвестное действие");
-        operation=argv[1];
 #ifndef PX13_FIXTURE
         openlog("px13-battery",LOG_PID,LOG_DAEMON);
 #endif
-        if (cmd=="watch" && argc==2) { watch(dev); return 0; }
+        if (cmd=="watch" && argc==2) { operation="watch"; watch(dev); return 0; }
+        const auto request=Request::parse(argc,argv);
+        operation=argv[1];
         audit("stage=start");
-        // Only one caller can wait on the shared acknowledgement. The
-        // observer takes the controller lock only, never this request lock.
-        Lock request((std::string(lockPath)+".request").c_str());
-        const bool temp=cmd=="full" || cmd=="restore";
-        const int fields=temp ? 3 : cmd=="save" ? 4 : cmd=="save-with-logging" ? 5 : 0;
-        if (fields) {
-            require(argc==fields || argc==fields+1,"Неверное число аргументов");
-            const auto expected=Config::parse(argv[fields-1]);
-            const auto next=temp ? expected : Config::parse(argv[fields-2]);
-            const bool logging=cmd=="save-with-logging";
-            const bool on=logging && px13::loggingMode(argv[2]);
-            int live=-1;
-            if (temp || next.enabled) {
-                dev.identify();
-                live=dev.threshold();
-                const bool explicitLevel=argc>fields;
-                if (explicitLevel)
-                    require(percent(argv[fields])==live,"Порог изменён извне. Обновите страницу");
-                if (expected.enabled) {
-                    require(flushWrites()!=Sync::timeout,"Нет подтверждения синхронизации BAT0. Повторите после обновления страницы");
-                    if (cmd=="full" || !explicitLevel)
-                        require(live==(dev.isFull() ? 100 : expected.limit),"Порог отличается от сохранённого. Обновите страницу или верните порог");
-                }
-            } else require(argc==fields,"Лишнее значение порога");
-            Lock lock;
-            if (temp) ctrl.temporary(cmd=="full",expected,live);
-            else if (logging) {
-                if (on) dev.identify();
-                px13::saveWithLogging(diagnosticPath,on,[&]{ctrl.save(next,expected,live);});
-            } else ctrl.save(next,expected,live);
-            audit("stage=done");
-            return 0;
-        }
-        int observed=-1;
-        auto sync=Sync::gap;
-        if (cmd=="resume" && argc==2 && dev.load().enabled) {
-            dev.identify();
-            for (int i=0;i<40 && !dev.ready();++i) dev.settle();
-            observed=dev.threshold();
-            sync=flushWrites();
-            if (sync==Sync::timeout) {
-                audit("stage=conflict action=skip-unconfirmed-sync");
-                return 0;
-            }
-        }
-        Lock lock;
-        if (cmd=="diagnostics" && argc==3) {
-            const bool on=px13::loggingMode(argv[2]);
-            if (on) dev.identify();
-            diagnosticsAt(diagnosticPath,on);
-            audit("stage=request mode=%s",argv[2]);
-            return 0;
-        }
-        if ((cmd=="boot" || cmd=="resume") && argc==2) ctrl.boot(cmd=="resume",observed,sync==Sync::confirmed);
-        else throw std::runtime_error("Неизвестное действие");
+        execute(request,dev);
         audit("stage=done");
         return 0;
     } catch (const std::exception &e) {

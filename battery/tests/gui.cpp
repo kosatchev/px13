@@ -86,7 +86,9 @@ int main(int argc,char **argv) {
     sample();
     battery::saveConfig(file,{true,84});
     sample();
-    CHECK(box->value()==84 && !m->needsSave());
+    CHECK(box->value()==84 && !m->needsSave() && !full->isEnabled() && back->isEnabled());
+    back->click();
+    CHECK(text->text().endsWith("84%") && full->isEnabled());
     // External sync while the page is hidden. Preserve a local edit on conflict.
     battery::saveConfig(file,{true,78});
     page->hide();

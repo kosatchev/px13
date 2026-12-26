@@ -64,13 +64,16 @@ template<class IO> struct Controller {
         log("stage=conflict BAT0=%d action=external-out-of-range",value);
         return true;
     }
+    void waitReady() {
+        for (int i=0;i<40 && !io.ready();++i) io.settle();
+        require(io.ready(),"BAT0 не предоставила управление зарядкой за 10 секунд");
+    }
     void boot(bool resume=false,int observed=-1,bool continuous=true) {
         Config c=io.load();
         log("stage=config enabled=%d saved=%d",int(c.enabled),c.limit);
         if (!c.enabled) return;
         io.identify();
-        for (int i=0;i<40 && !io.ready();++i) io.settle();
-        require(io.ready(),"BAT0 не предоставила управление зарядкой за 10 секунд");
+        if (observed<0) waitReady();
         io.settle();
         // /run is cleared by a reboot, but survives suspend and service restarts.
         const int current=io.threshold();

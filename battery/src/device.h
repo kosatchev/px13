@@ -53,6 +53,7 @@ inline void saveConfig(const fs::path &path,Config config) {
 }
 
 struct Device {
+    int confirmed(Config saved) const {return isFull() ? 100 : saved.limit;}
     int pendingSave() const { return fs::exists(savePath) ? readConfig(savePath).limit : 0; }
     void stageSave(int goal) {
         if (goal) saveConfig(savePath,{true,goal});

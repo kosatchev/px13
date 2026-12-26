@@ -21,6 +21,14 @@ test ! -e test.lock && test ! -e config/battery.conf
 "$ctl" boot
 test ! -e config/battery.conf
 reject save-with-logging yes "on 80" "off 80"
+reject save-with-logging
+reject save "on 80"
+reject save "on 80" "off 80" 100 trailing
+reject save "off 80" "off 80" 100
+reject restore
+reject full "off 80" 101
+reject full "off 80" 100 trailing
+reject diagnostics off trailing
 reject save-with-logging on "on 80" "off 85"
 test ! -e config/battery-diagnostics && test ! -e config/battery.conf
 "$ctl" save-with-logging on "on 80" "off 80"
