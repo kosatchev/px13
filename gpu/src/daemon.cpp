@@ -136,7 +136,27 @@ template<class Hardware> struct Daemon {
         clearRetry();
         uninhibit();
     }
-    void retryRecovery(const char *reason,bool released=false) {
+    enum class Recovery { release, profile };
+    static int recover(sd_event_source *,uint64_t,void *ctx) {
+        auto &d=*static_cast<Daemon*>(ctx);
+        d.retry=sd_event_source_unref(d.retry);
+        if (d.sleeping || d.paused) return 0;
+        // Never reuse a previous plan after waiting. Check ownership and
+        // settings again, then refresh samples the current source and profile.
+        auto step=Recovery::release;
+        try {
+            d.control.release(true);
+            d.uninhibit();
+            step=Recovery::profile;
+            if (config()!=d.settings)
+                throw OwnershipLost("Сохранённый профиль GPU изменён извне");
+            d.refresh();
+        } catch (const OwnershipLost &e) { d.lost(e); }
+        catch (const std::exception &e) { d.retryRecovery(e.what(),step); }
+        return 0;
+    }
+    void retryRecovery(const char *reason,Recovery step) {
+        // Release and reapply share the same bounded number of attempts.
         constexpr unsigned delays[]={1,3,10};
         if (retry || sleeping) {
             report(std::string("Ошибка возврата GPU: ")+reason,true);
@@ -144,39 +164,26 @@ template<class Hardware> struct Daemon {
         }
         if (attempts<std::size(delays)) {
             const unsigned delay=delays[attempts++];
-            if (sd_event_add_time_relative(loop,&retry,CLOCK_BOOTTIME,delay*1000000ULL,10000,
-                    [](sd_event_source *,uint64_t,void *ctx) {
-                        auto &d=*static_cast<Daemon*>(ctx);
-                        d.retry=sd_event_source_unref(d.retry);
-                        if (d.sleeping) return 0;
-                        try {
-                            // Keep one budget across both release and reapply.
-                            d.control.release(true);
-                            d.uninhibit();
-                            if (config()!=d.settings)
-                                throw OwnershipLost("Сохранённый профиль GPU изменён извне");
-                            d.refresh();
-                        } catch (const OwnershipLost &e) { d.lost(e); }
-                        catch (const std::exception &e) { d.retryRecovery(e.what()); }
-                        return 0;
-                    },this)>=0) {
+            if (sd_event_add_time_relative(loop,&retry,CLOCK_BOOTTIME,delay*1000000ULL,10000,recover,this)>=0) {
                 report(std::string("Ошибка возврата GPU: ")+reason+". Повтор через "+std::to_string(delay)+" с",true);
                 return;
             }
         }
-        lost(OwnershipLost(std::string(released ? "Не удалось восстановить профиль GPU. " :
-                                      "Не удалось снять лимит GPU. Проверьте режим AMDGPU. ")+reason));
+        const char *message=step==Recovery::profile ? "Не удалось восстановить профиль GPU. " :
+                                                    "Не удалось снять лимит GPU. Проверьте режим AMDGPU. ";
+        lost(OwnershipLost(std::string(message)+reason));
     }
-    void fault(const char *text,bool error=true,bool reapply=false) noexcept {
+    enum class Failure { stop, reapply, sleep };
+    void fault(const char *text,Failure action=Failure::stop) noexcept {
         cancel();
         try {
             control.release(true);
             uninhibit();
-            if (reapply) retryRecovery(text,true);
-            else { clearRetry(); report(text,error); }
+            if (action==Failure::reapply) retryRecovery(text,Recovery::profile);
+            else { clearRetry(); report(text,action!=Failure::sleep); }
         }
         catch (const OwnershipLost &e) { lost(e); }
-        catch (const std::exception &e) { retryRecovery(e.what()); }
+        catch (const std::exception &e) { retryRecovery(e.what(),Recovery::release); }
     }
     void inhibit() {
         if (inhibitor>=0) return;
@@ -203,43 +210,43 @@ template<class Hardware> struct Daemon {
         require(index>=0,"Профиль KDE неизвестен");
         return {ac,index,true};
     }
-    void sync(std::optional<bool> trialAC=std::nullopt) {
+    struct Plan {
+        std::string status;
+        int cap=0;
+        bool ac=false;
+    };
+    // Read power policy and expire stale trials before any GPU write.
+    Plan selectProfile(std::optional<bool> trialAC) {
         if (sleeping) {
-            stop();
             require(!trialAC.has_value(),"Проба недоступна при переходе в сон");
-            report("Сон · управление приостановлено");
-            return;
+            return {"Сон · управление приостановлено"};
         }
-        if (!settings.mains.enabled && !settings.battery.enabled && !trial) {
-            stop(); report("Управление выключено"); return;
-        }
-        bool ac=dev.online();
+        if (!settings.mains.enabled && !settings.battery.enabled && !trial)
+            return {"Управление выключено"};
+        const bool ac=dev.online();
         // A delayed authorization must never move a trial to the other source.
         if (trialAC.has_value()) require(*trialAC==ac,"Источник питания изменился. Повторите пробу");
         else if (ac!=last.ac) cancel();
-        std::string source=ac ? "Сеть" : "Батарея";
-        if (!settings.policy(ac).enabled && !trial) {
-            stop();
-            report(source+" · штатное управление AMD");
-            return;
-        }
-        auto in=input(ac);
+        const std::string source=ac ? "Сеть" : "Батарея";
+        if (!settings.policy(ac).enabled && !trial)
+            return {source+" · штатное управление AMD"};
+        const auto in=input(ac);
         if (!trialAC.has_value() && in!=last) cancel();
         last=in;
-        int cap=target(settings,in,trial);
-        if (cap) {
+        const int cap=target(settings,in,trial);
+        const char *labels[]={"Энергосбережение","Сбалансированный","Производительность"};
+        return {source+" · "+(trial ? "Проба 60 с · " : "")+labels[in.profile]+" · "+
+                (cap ? std::to_string(cap)+" МГц" : "штатное управление"),cap,ac};
+    }
+    void sync(std::optional<bool> trialAC=std::nullopt) {
+        const auto plan=selectProfile(trialAC);
+        if (plan.cap) {
             require(clearDpm(bus),"Служба профилей питания уже управляет GPU через amdgpu_dpm");
             inhibit();
-        }
-        control.set(cap,ac);
-        if (!cap) uninhibit();
-        if (cap && !dev.load()) {
-            cancel();
-            throw std::runtime_error("Источник питания изменился");
-        }
-        const char *labels[]={"Энергосбережение","Сбалансированный","Производительность"};
-        report(source+" · "+(trial ? "Проба 60 с · " : "")+labels[in.profile]+" · "+
-               (cap ? std::to_string(cap)+" МГц" : "штатное управление"));
+            control.set(plan.cap,plan.ac);
+            require(dev.load().has_value(),"Источник питания изменился");
+        } else stop();
+        report(plan.status);
     }
     void refresh() noexcept {
         if (retry) return;
@@ -249,7 +256,10 @@ template<class Hardware> struct Daemon {
         }
         try { sync(); clearRetry(); }
         catch (const OwnershipLost &e) { lost(e); }
-        catch (const TransientWrite &e) { fault(e.what(),true,!sleeping && target(settings,last)!=0); }
+        catch (const TransientWrite &e) {
+            const bool canRestore=!sleeping && target(settings,last)!=0;
+            fault(e.what(),canRestore ? Failure::reapply : Failure::stop);
+        }
         catch (const std::exception &e) { fault(e.what()); }
     }
     static int timeout(sd_event_source *,uint64_t,void *ctx) {
@@ -370,7 +380,7 @@ template<class Hardware> struct Daemon {
         d.sleeping=going;
         if (going) {
             d.clearRetry();
-            d.fault("Сон · управление приостановлено",false);
+            d.fault("Сон · управление приостановлено",Failure::sleep);
             d.uninhibit();
         } else {
             if (px13::enabledAt(loggingPath)) std::cerr<<"event=resume\n";

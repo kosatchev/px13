@@ -31,6 +31,57 @@ int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *ou
 int inhibitMock(sd_bus_message *msg,void*,sd_bus_error*) {
     return sd_bus_reply_method_return(msg,"h",STDOUT_FILENO);
 }
+static void checkTransitions(Daemon<Fake> &d) {
+    // Four policies, six starting states, six destinations. A state
+    // combines the power source with one of the three KDE profiles.
+    auto switchTo=[&](int state) {
+        d.dev.ac=state<3;
+        battery=!d.dev.ac;
+        selected=state%3;
+        d.refresh();
+    };
+    for (int mask=0;mask<4;++mask) {
+        Config c;
+        c.mains.enabled=mask&1;
+        c.battery.enabled=mask&2;
+        c.battery.caps={850,1250,1550};
+        d.apply("save",saveRequest(c,d.settings));
+        auto verify=[&](int state) {
+            const auto &p=c.policy(state<3);
+            const int cap=p.enabled ? p.caps[state%3] : 0;
+            CHECK(d.dev.s==(cap ? State{"manual",600,cap} : stock));
+            CHECK(!d.timer && !d.trial && !d.retry && !d.paused && (d.inhibitor>=0)==bool(cap));
+        };
+        for (int from=0;from<6;++from) for (int to=0;to<6;++to) {
+            switchTo(from);
+            verify(from);
+            const int writes=d.dev.writes;
+            switchTo(from);
+            CHECK(writes==d.dev.writes);
+            d.apply(from<3 ? "trial" : "trial-battery","1850");
+            CHECK(d.timer && d.trial==1850 && d.dev.s.high==1850);
+            switchTo(to);
+            if (from==to) {
+                CHECK(d.timer && d.trial==1850 && d.dev.s.high==1850);
+                check(sd_event_source_set_time(d.timer,1));
+                CHECK(sd_event_run(d.loop,1000000)>0);
+            }
+            verify(to);
+            d.sleeping=true;
+            d.refresh();
+            CHECK(d.dev.s==stock && d.inhibitor<0);
+            d.sleeping=false;
+            d.refresh();
+            verify(to);
+            d.dev.ac=!d.dev.ac; // AC0 changes before UPower.
+            d.refresh();
+            CHECK(d.dev.s==stock);
+            battery=!d.dev.ac;
+            d.refresh();
+            verify((to+3)%6);
+        }
+    }
+}
 int main() {
     int pair[2];
     CHECK(!socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair));
@@ -215,7 +266,7 @@ int main() {
         fire(d.retry);
         CHECK(!d.retry && !d.attempts && d.dev.s.high==2000 && d.dev.r && !d.paused);
     }
-    for (int scenario:{0,1,2,3}) {
+    for (int scenario:{0,1,2,3,4}) {
         d.apply("trial","1850");
         d.dev.fail=d.dev.writes+1;
         fire(d.timer);
@@ -223,6 +274,7 @@ int main() {
         if (scenario==0) selected=0;
         if (scenario==1) {d.dev.ac=false; battery=true;}
         if (scenario==2) d.dev.s={"manual",600,1700};
+        if (scenario==4) atomicFile(configFile,encode(Config{}));
         if (scenario==3) {
             for (int n=1;n<=3;++n) {
                 CHECK(d.attempts==unsigned(n));
@@ -235,6 +287,10 @@ int main() {
         if (scenario==1) CHECK(d.dev.s==stock && d.dev.writes==before);
         if (scenario==2) CHECK(d.paused && d.dev.writes==before && d.dev.s.high==1700);
         if (scenario==2) d.dev.s=stock;
+        if (scenario==4) {
+            CHECK(d.paused && d.dev.s==stock && d.dev.writes==before);
+            atomicFile(configFile,encode(d.settings));
+        }
         selected=1; d.dev.ac=true; battery=false;
         d.apply("save",saveRequest(d.settings,d.settings));
         CHECK(!d.paused && d.dev.s.high==2000);
@@ -339,6 +395,7 @@ int main() {
     CHECK(d.dev.s.high==1500 && d.inhibitor>=0);
     d.apply("save",saveRequest(Config{},d.settings));
     CHECK(d.inhibitor<0 && d.dev.s==stock);
+    checkTransitions(d);
     d.stop();
     CHECK(d.dev.s==stock);
     std::cout<<"PASS private sd-bus, profiles, sleep, battery, conflict, timer\n";
