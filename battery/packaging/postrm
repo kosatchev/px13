@@ -13,5 +13,5 @@ for unit in px13-battery.service px13-battery-resume.service px13-battery-watch.
         deb-systemd-helper mask "$unit"
     fi
 done
-rm -f /run/px13-battery.full /run/px13-battery.full.pending /run/px13-battery.lock.sync
+rm -f /run/px13-battery.full /run/px13-battery.full.pending /run/px13-battery.lock.sync /run/px13-battery.lock.request
 if [ "$1" = purge ]; then rm -f /etc/px13/battery.conf /etc/px13/battery-diagnostics; fi

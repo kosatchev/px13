@@ -103,6 +103,17 @@ wait_for 'on 100' config/battery.conf
 wait_for 'PX13: BAT0 op=watch stage=watch saved=92 BAT0=100 action=imported' log
 echo 80 > "$limit"
 wait_for 'on 80' config/battery.conf
+# Do not overwrite KDE's 85% while its write is waiting in the watcher.
+kill -STOP "$pid"
+echo 85 > "$limit"
+if "$ctl" full 'on 80' 2>delayed.log; then exit 1; fi
+test "$(cat "$limit")" = 85 && test ! -f temporary-full
+kill -CONT "$pid"
+wait_for 'on 85' config/battery.conf
+if "$ctl" full 'on 80' 80; then exit 1; fi
+test "$(cat "$limit")" = 85
+echo 80 > "$limit"
+wait_for 'on 80' config/battery.conf
 "$ctl" full 'on 80'
 stop_watch
 mv temporary-full previous-boot

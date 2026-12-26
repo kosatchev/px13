@@ -86,7 +86,13 @@ template<class IO> struct Controller {
         change(full ? 100 : c.limit,current,resume);
         if (!full && io.pending()) io.markFull(false);
     }
-    void save(Config next,Config expected) {
+    int currentThreshold(int observed) {
+        io.identify();
+        const int current=io.threshold();
+        require(observed<0 || current==observed,"Порог изменён извне. Обновите страницу");
+        return current;
+    }
+    void save(Config next,Config expected,int observed=-1) {
         next.encode();
         require(io.load()==expected,"Настройка изменилась. Перечитайте её в KDE");
         log("stage=save enabled=%d saved=%d requested=%d",int(next.enabled),expected.limit,next.limit);
@@ -96,8 +102,7 @@ template<class IO> struct Controller {
             io.markFull(false);
             return;
         }
-        io.identify();
-        int old=io.threshold();
+        const int old=currentThreshold(observed);
         change(next.limit,old);
         try {
             io.markFull(false);
@@ -108,13 +113,12 @@ template<class IO> struct Controller {
             throw;
         }
     }
-    void temporary(bool full,Config expected) {
+    void temporary(bool full,Config expected,int observed=-1) {
         auto c=io.load();
         require(c==expected,"Настройка изменилась. Перечитайте её в KDE");
         log("stage=temporary saved=%d full=%d",c.limit,int(full));
         require(full || c.enabled,"Нет включённого порога для восстановления");
-        io.identify();
-        const int old=io.threshold();
+        const int old=currentThreshold(observed);
         const bool temporary=full && c.enabled && c.limit!=100;
         // Pending protects against importing our own write after interruption.
         // It never authorizes writing 100% on the next wake.

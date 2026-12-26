@@ -233,6 +233,7 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
         if (logging) args<<journal->mode();
         if (saving) args<<QString::fromStdString(pending.encode());
         if (cmd!="diagnostics") args<<QString::fromStdString(saved.encode());
+        if (cmd!="diagnostics" && (!saving || pending.enabled)) args<<QString::number(current);
         proc->start("/usr/bin/pkexec",args);
 #endif
     }

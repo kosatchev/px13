@@ -220,9 +220,8 @@ class Watch {
         // Our descriptor stays open, so truncation does not signal CLOSE_WRITE.
         if (barrier && imported && threshold>=0 && !detached) {
             if (!continuous) continuous=aligned();
-            if (continuous)
-                require(ftruncate(syncFile,0)==0,"Ошибка подтверждения синхронизации BAT0");
-            else report("op=watch stage=conflict action=skip-watch-gap");
+            if (!continuous) report("op=watch stage=conflict action=skip-watch-gap");
+            require(ftruncate(syncFile,continuous ? 0 : 1)==0,"Ошибка подтверждения синхронизации BAT0");
         }
     }
 public:

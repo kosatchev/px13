@@ -50,6 +50,18 @@ state 80 "on 80"
 "$ctl" full "on 85"
 "$ctl" restore "on 85"
 state 85 "on 85"
+# Stale snapshots must fail even with no observer. Explicit restore is
+# possible after the user has read the conflicting live threshold.
+echo 88 > "$limit"
+reject full "on 85"
+reject full "on 85" 88
+reject save "on 90" "on 85" 85
+reject save-with-logging on "on 90" "on 85" 85
+reject restore "on 85" 85
+state 88 "on 85"
+test ! -e config/battery-diagnostics
+"$ctl" restore "on 85" 88
+state 85 "on 85"
 reject save "on 49" "on 85"
 reject full "on 80"
 reject boot extra

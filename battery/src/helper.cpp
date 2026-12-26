@@ -25,7 +25,7 @@ void audit(const char *format,...) {
 
 struct Lock {
     int fd;
-    Lock() : fd(open(lockPath,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600)) {
+    explicit Lock(const char *path=lockPath) : fd(open(path,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600)) {
         require(fd>=0,"Не удалось открыть блокировку BAT0");
         if (flock(fd,LOCK_EX)<0) {
             close(fd);
@@ -45,11 +45,13 @@ Sync flushWrites() {
         close(fd);
         return Sync::gap; // No running observer.
     }
-    const bool sent=errno==EWOULDBLOCK && write(fd,"?",1)==1;
+    // Two bytes pending, one byte acknowledged with a gap, zero aligned.
+    const bool sent=errno==EWOULDBLOCK && write(fd,"??",2)==2;
     if (close(fd)!=0 || !sent) return Sync::timeout;
     for (int i=0;i<100;++i) {
         struct stat st{};
-        if (lstat(syncPath.c_str(),&st)==0 && S_ISREG(st.st_mode) && st.st_size==0) return Sync::confirmed;
+        if (lstat(syncPath.c_str(),&st)==0 && S_ISREG(st.st_mode) && st.st_size<2)
+            return st.st_size==0 ? Sync::confirmed : Sync::gap;
         usleep(10000);
     }
     return Sync::timeout;
@@ -104,6 +106,39 @@ int main(int argc,char **argv) {
 #endif
         if (cmd=="watch" && argc==2) { watch(dev); return 0; }
         audit("stage=start");
+        // Only one caller can wait on the shared acknowledgement. The
+        // observer takes the controller lock only, never this request lock.
+        Lock request((std::string(lockPath)+".request").c_str());
+        const bool temp=cmd=="full" || cmd=="restore";
+        const int fields=temp ? 3 : cmd=="save" ? 4 : cmd=="save-with-logging" ? 5 : 0;
+        if (fields) {
+            require(argc==fields || argc==fields+1,"Неверное число аргументов");
+            const auto expected=Config::parse(argv[fields-1]);
+            const auto next=temp ? expected : Config::parse(argv[fields-2]);
+            const bool logging=cmd=="save-with-logging";
+            const bool on=logging && px13::loggingMode(argv[2]);
+            int live=-1;
+            if (temp || next.enabled) {
+                dev.identify();
+                live=dev.threshold();
+                const bool explicitLevel=argc>fields;
+                if (explicitLevel)
+                    require(percent(argv[fields])==live,"Порог изменён извне. Обновите страницу");
+                if (expected.enabled) {
+                    require(flushWrites()!=Sync::timeout,"Нет подтверждения синхронизации BAT0. Повторите после обновления страницы");
+                    if (cmd=="full" || !explicitLevel)
+                        require(live==(dev.isFull() ? 100 : expected.limit),"Порог отличается от сохранённого. Обновите страницу или верните порог");
+                }
+            } else require(argc==fields,"Лишнее значение порога");
+            Lock lock;
+            if (temp) ctrl.temporary(cmd=="full",expected,live);
+            else if (logging) {
+                if (on) dev.identify();
+                px13::saveWithLogging(diagnosticPath,on,[&]{ctrl.save(next,expected,live);});
+            } else ctrl.save(next,expected,live);
+            audit("stage=done");
+            return 0;
+        }
         int observed=-1;
         auto sync=Sync::gap;
         if (cmd=="resume" && argc==2 && dev.load().enabled) {
@@ -117,21 +152,14 @@ int main(int argc,char **argv) {
             }
         }
         Lock lock;
-        if ((cmd=="diagnostics" && argc==3) || (cmd=="save-with-logging" && argc==5)) {
+        if (cmd=="diagnostics" && argc==3) {
             const bool on=px13::loggingMode(argv[2]);
             if (on) dev.identify();
-            if (cmd=="diagnostics") diagnosticsAt(diagnosticPath,on);
-            else {
-                const auto next=Config::parse(argv[3]),expected=Config::parse(argv[4]);
-                px13::saveWithLogging(diagnosticPath,on,[&]{ctrl.save(next,expected);});
-            }
+            diagnosticsAt(diagnosticPath,on);
             audit("stage=request mode=%s",argv[2]);
             return 0;
         }
         if ((cmd=="boot" || cmd=="resume") && argc==2) ctrl.boot(cmd=="resume",observed,sync==Sync::confirmed);
-        else if (cmd=="save" && argc==4) ctrl.save(Config::parse(argv[2]),Config::parse(argv[3]));
-        else if ((cmd=="full" || cmd=="restore") && argc==3)
-            ctrl.temporary(cmd=="full",Config::parse(argv[2]));
         else throw std::runtime_error("Неизвестное действие");
         audit("stage=done");
         return 0;
