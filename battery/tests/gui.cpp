@@ -68,6 +68,17 @@ int main(int argc,char **argv) {
     CHECK(text->text().endsWith("100%") && back->isEnabled());
     back->click();
     CHECK(text->text().endsWith("80%"));
+    // A gap in observation can leave a saved 100% and a live 80%.
+    battery::saveConfig(file,{true,100});
+    m->load();
+    CHECK(box->value()==100 && !m->needsSave() && text->text().endsWith("80%"));
+    CHECK(back->isVisible() && back->isEnabled() && !full->isVisible());
+    box->setValue(90);
+    CHECK(!back->isEnabled());
+    m->load();
+    back->click();
+    CHECK(text->text().endsWith("100%") && battery::readLine(file)=="on 100");
+    CHECK(!back->isEnabled() && !m->needsSave());
     limit->click();
     m->save();
     CHECK(text->text().endsWith("85%") && battery::readLine(file)=="on 85");

@@ -112,9 +112,10 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         for (auto *button:levels->buttons()) button->setEnabled(change && draft.enabled && current>=0);
         limit->setEnabled(change && draft.enabled && current>=0);
         bool ready=change && current>=0 && draft==saved;
-        full->setText(saved.enabled && saved.limit<100 ? "100% до перезагрузки" : "Установить 100%");
+        full->setVisible(!saved.enabled || saved.limit<100);
+        full->setText(saved.enabled ? "100% до перезагрузки" : "Установить 100%");
         full->setEnabled(ready && current!=100 && (!saved.enabled || current==saved.limit));
-        restore->setVisible(saved.enabled && saved.limit!=100);
+        restore->setVisible(saved.enabled);
         restore->setEnabled(ready && saved.enabled && current!=saved.limit);
         if (!valid) hint->setText("Проверьте файл настройки. Автоматическая запись пропущена.");
         else if (current<0) hint->setText(readError.isEmpty() ? QString("Порог BAT0 недоступен.") : readError);
@@ -125,6 +126,9 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
                 : "Синхронизация и восстановление отключатся. Чтобы снять текущий порог, установите 100%.");
         else if (!saved.enabled)
             hint->setText("Синхронизация выключена. «Установить 100%» снимает текущее ограничение.");
+        else if (saved.limit==100)
+            hint->setText(current==100 ? "Постоянный порог 100% применён." :
+                "Сохранено 100%. Нажмите «Вернуть порог», чтобы восстановить 100%.");
         else if (current!=saved.limit)
             hint->setText(QString("Сохранено %1%. Текущий порог отличается. Перед временной зарядкой верните порог или задайте новый.").arg(saved.limit));
         else hint->setText("Изменения из KDE сохраняются для следующих загрузок. Кнопка «100% до перезагрузки» действует временно.");
