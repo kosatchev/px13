@@ -69,9 +69,14 @@ int main(int argc,char **argv) {
             trial->text().contains("батареи"),"Background telemetry failed");
     page->hide();
     require(!trial->isEnabled(),"Stale source after hide");
-    auto apply=[&] {
+    auto apply=[&](bool reset=false) {
         require(module->needsSave(),"Expected unsaved changes");
         module->save();
+        if (reset) {
+            module->load();
+            module->defaults();
+            require(!ac->isEnabled() && balanced->currentData().toInt()==1850,"Reset before completion");
+        }
         module->save(); // Already awaiting the first helper.
         QElapsedTimer clock;
         clock.start();
@@ -107,7 +112,8 @@ int main(int argc,char **argv) {
     apply();
     require(module->needsSave() && note->text().contains("gpu.conf"),"Missing file accepted");
     fs::remove("skip-write");
-    apply();
+    apply(true);
+    require(ac->isChecked() && balanced->currentData().toInt()==1850,"Deferred reset lost settings");
     require(!module->needsSave() && note->text()=="Настройки сохранены","Apply remained enabled");
     module->save();
     require(ac->isEnabled() && readText("requests")=="LLBBB" && !fs::exists("gpu-logging"),"Repeated authorization");

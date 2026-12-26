@@ -1,5 +1,5 @@
 #include <QCheckBox>
-#include "JournalPanel.h"
+#include "SettingsModule.h"
 #include <QComboBox>
 #include <QSlider>
 #include <QHBoxLayout>
@@ -30,7 +30,7 @@
 #include <QTimer>
 #include "preview.h"
 
-class Q_DECL_HIDDEN DialModule final : public KCModule {
+class Q_DECL_HIDDEN DialModule final : public px13::SettingsModule {
     Q_OBJECT
     Settings saved;
     bool damagedApps=false;
@@ -42,7 +42,6 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     QComboBox *profile;
     QPushButton *removeApp;
     QLabel *focusStatus;
-    px13::JournalPanel *journal=nullptr;
     struct Field { int Settings::*member; QSpinBox *control; };
     struct Binding {
         Action Settings::*member;
@@ -269,8 +268,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         auto s=all.forApp(currentId);
         bool valid=all.valid();
         if (all!=saved || !all.enabled || (all.apps.isEmpty() && !all.requiredDevices())) focusStatus->clear();
-        setNeedsSave(replaceApps->isChecked() || all != saved || (journal && journal->dirty()));
-        setRepresentsDefaults(all == Settings{} && (!journal || !journal->requested()));
+        updateState(replaceApps->isChecked() || all!=saved,all==Settings{});
         duration->setEnabled(s.hasCenterHold());
         centerTap->setEnabled(!s.menu && s.exitArea!=ExitArea::Anywhere);
         centerHold->setEnabled(!s.holdForMenu());
@@ -464,7 +462,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
         connect(box,&QComboBox::currentIndexChanged,this,[this]{refresh();});
     }
 public:
-    DialModule(QObject *parent, const KPluginMetaData &data) : KCModule(parent,data) {
+    DialModule(QObject *parent, const KPluginMetaData &data) : SettingsModule(parent,data) {
         auto *root = new QVBoxLayout(widget());
         auto *switches=new QHBoxLayout;
         enabled=new QCheckBox("Включить DialPad");
@@ -723,16 +721,15 @@ public:
         desktopOptions();
         load();
     }
-    void load() override {
-        journal->load();
+    void readSettings() override {
         saved=Settings::load(&damagedApps,&revision);
         QSignalBlocker block(replaceApps);
         replaceApps->setChecked(false);
         replaceApps->setVisible(damagedApps);
         fill(saved);
     }
-    void defaults() override { journal->defaults(); fill(Settings{}); }
-    void save() override {
+    void defaultSettings() override {fill(Settings{});}
+    void writeSettings() override {
         auto s = values();
         if (auto error=profileError(s); !error.isEmpty()) {hint->setText(error);setNeedsSave(true);return;}
         if (s==saved && !replaceApps->isChecked()) {journal->saveUser(); refresh(); return;}

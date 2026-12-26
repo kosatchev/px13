@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "JournalPanel.h"
+#include "SettingsModule.h"
 #include "device.h"
 #include <KCModule>
 #include <KPluginFactory>
@@ -86,7 +86,7 @@ struct Sample {
 };
 #endif
 
-class Q_DECL_HIDDEN BatteryModule final : public KCModule {
+class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
     Q_OBJECT
 #ifdef PX13_LOCAL
     Sample device;
@@ -94,7 +94,6 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
     Device device;
 #endif
     Config saved,draft;
-    px13::JournalPanel *journal;
     QCheckBox *enabled;
     QButtonGroup *levels;
     QSpinBox *limit;
@@ -103,11 +102,11 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
     Gauge *gauge;
     QPushButton *full,*restore;
     QTimer ticker;
-    bool busy=false,valid=true;
+    bool valid=true;
     int current=-1;
 
     void refresh() {
-        bool change=valid && !busy;
+        bool change=valid && !busy();
         enabled->setEnabled(change && (current>=0 || saved.enabled));
         for (auto *button:levels->buttons()) button->setEnabled(change && draft.enabled && current>=0);
         limit->setEnabled(change && draft.enabled && current>=0);
@@ -128,11 +127,10 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
         else if (current!=saved.limit)
             hint->setText(QString("Сохранено %1%. Текущий порог отличается. Перед временной зарядкой верните порог или задайте новый.").arg(saved.limit));
         else hint->setText("Изменения из KDE сохраняются для следующих загрузок. Кнопка «100% до перезагрузки» действует временно.");
-        setNeedsSave(draft!=saved || journal->dirty());
-        setRepresentsDefaults(draft==Config{} && !journal->requested());
+        updateState(draft!=saved,draft==Config{});
     }
     void sample() {
-        if (!busy) {
+        if (!busy()) {
             try {
                 auto latest=device.load();
                 if (!valid || latest!=saved) {
@@ -185,23 +183,21 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
         refresh();
     }
     void complete(bool ok,Config pending,QString message,bool logging=false) {
-        busy=false;
-        journal->freeze(false);
         if (ok) saved=pending;
         if (ok && logging && !journal->confirm()) message="Проверьте настройку журнала.";
+        finishOperation();
         sample();
         result->setText(message);
     }
     void request(QString cmd) {
         const bool logging=cmd=="save" && journal->dirty();
         const bool saving=cmd=="save" && draft!=saved;
-        if (busy || (!valid && (!logging || saving))) return;
+        if (busy() || (!valid && (!logging || saving))) return;
         if (logging) cmd=saving ? "save-with-logging" : "diagnostics";
         const Config pending=saving ? draft : saved;
         const auto success=cmd=="diagnostics" ? "Настройка журнала сохранена." : saving ? (pending.enabled ? "Порог применён и сохранён." : "Синхронизация и восстановление отключены.")
             : (cmd=="full" ? "Порог изменён на 100%." : "Сохранённый порог применён.");
-        busy=true;
-        journal->freeze(true);
+        beginOperation();
         refresh();
 #ifdef PX13_LOCAL
         try {
@@ -214,18 +210,12 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
             complete(false,pending,QString::fromUtf8(e.what()));
         }
 #else
-        auto *proc=new QProcess(QCoreApplication::instance());
+        auto *proc=helperProcess([this,pending]{complete(false,pending,"Не удалось запустить pkexec.");});
         connect(proc,&QProcess::finished,proc,[saving,pending,cmd](int rc,QProcess::ExitStatus exit){
             if (rc!=0 || exit!=QProcess::NormalExit || cmd=="diagnostics" || (saving && !pending.enabled)) return;
             refreshPowerDevil(QDBusConnection::sessionBus());
         });
         result->setText("Ожидание подтверждения прав администратора…");
-        connect(proc,&QProcess::errorOccurred,this,[this,pending,proc](auto err){
-            if (err==QProcess::FailedToStart) {
-                complete(false,pending,"Не удалось запустить pkexec.");
-                proc->deleteLater();
-            }
-        });
         connect(proc,&QProcess::finished,this,[this,pending,success,proc,logging](int rc,QProcess::ExitStatus exit){
             bool ok=rc==0 && exit==QProcess::NormalExit;
             QString msg=QString::fromUtf8(proc->readAllStandardError()).trimmed().left(250);
@@ -233,7 +223,6 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
             if (msg.isEmpty()) msg="Изменение не подтверждено. Проверьте порог драйвера.";
             complete(ok,pending,ok ? QString(success) : msg,logging);
         });
-        connect(proc,&QProcess::finished,proc,&QObject::deleteLater);
         QStringList args{"/usr/libexec/px13-battery",cmd};
         if (logging) args<<journal->mode();
         if (saving) args<<QString::fromStdString(pending.encode());
@@ -243,7 +232,7 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
 #endif
     }
 public:
-    BatteryModule(QObject *parent,const KPluginMetaData &data) : KCModule(parent,data) {
+    BatteryModule(QObject *parent,const KPluginMetaData &data) : SettingsModule(parent,data) {
 #ifdef PX13_LOCAL
         device.file=QFileInfo(data.fileName()).dir().absoluteFilePath("battery-local.conf").toStdString();
         try {auto c=device.load(); if (c.enabled) device.current=c.limit;} catch (...) {}
@@ -337,22 +326,18 @@ public:
         }
         return KCModule::eventFilter(obj,event);
     }
-    void load() override {
-        if (busy) return;
-        journal->load();
+    void readSettings() override {
         result->clear();
         try {saved=device.load();valid=true;}
         catch (const std::exception &e) {valid=false;result->setText(QString::fromUtf8(e.what()));}
         showConfig(saved);
         sample();
     }
-    void defaults() override {
-        if (busy) return;
-        journal->defaults();
+    void defaultSettings() override {
         if (valid) showConfig({});
         else refresh();
     }
-    void save() override {if (draft!=saved || journal->dirty()) request("save");}
+    void writeSettings() override {if (draft!=saved || journal->dirty()) request("save");}
 };
 K_PLUGIN_CLASS_WITH_JSON(BatteryModule,"metadata.json")
 #include "module.moc"

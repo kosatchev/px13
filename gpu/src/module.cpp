@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "JournalPanel.h"
+#include "SettingsModule.h"
 #include "device.h"
 #include <KCModule>
 #include <KPluginFactory>
@@ -17,10 +17,9 @@
 #include <QEvent>
 
 using namespace px;
-class Q_DECL_HIDDEN GpuModule final : public KCModule {
+class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
     Q_OBJECT
     Config saved,draft;
-    px13::JournalPanel *journal;
     struct Column {
         QCheckBox *enabled;
         QComboBox *limits[3], *manual;
@@ -45,7 +44,7 @@ class Q_DECL_HIDDEN GpuModule final : public KCModule {
     QLabel *status,*note,*stats;
     QWidget *panel;
     QTimer ticker;
-    bool updating=false,busy=false,trialAC=true;
+    bool updating=false,trialAC=true;
     QThread telemetry;
     struct Reader : QObject { Device device; };
     Reader *reader=nullptr;
@@ -59,8 +58,7 @@ class Q_DECL_HIDDEN GpuModule final : public KCModule {
         if (updating) return;
         mains.read(draft.mains);
         battery.read(draft.battery);
-        setNeedsSave(draft!=saved || journal->dirty());
-        setRepresentsDefaults(draft==Config{} && !journal->requested());
+        updateState(draft!=saved,draft==Config{});
     }
     void showConfig(Config c) {
         updating=true;
@@ -72,7 +70,7 @@ class Q_DECL_HIDDEN GpuModule final : public KCModule {
     void source(bool ac) {
         trialAC=ac;
         trial->setText(ac ? "Проба от сети на 60 с" : "Проба от батареи на 60 с");
-        trial->setEnabled(!busy);
+        trial->setEnabled(!busy());
     }
     static Sample sample(Device &device) {
 #ifdef PX13_TEST
@@ -125,20 +123,15 @@ class Q_DECL_HIDDEN GpuModule final : public KCModule {
         },Qt::QueuedConnection);
     }
     void apply(bool temporary,bool savePage=false) {
-        if (busy) return;
+        if (busy()) return;
         const bool logging=savePage && journal->dirty();
         const bool loggingOnly=logging && draft==saved;
         auto pending=draft;
         const int cap=freq->value();
-        auto *proc=new QProcess(QCoreApplication::instance());
-        busy=true;
-        journal->freeze(true);
+        beginOperation();
         panel->setEnabled(false);
         note->setText("Ожидание подтверждения прав администратора…");
         auto finish=[this,temporary,pending,logging,loggingOnly](bool ok,QString error) {
-            busy=false;
-            panel->setEnabled(true);
-            journal->freeze(false);
             if (ok && !temporary && !loggingOnly) {
                 try {
                     if (decode(readText(configFile))!=pending) {
@@ -154,6 +147,8 @@ class Q_DECL_HIDDEN GpuModule final : public KCModule {
                 ok=false;
                 error="Не удалось подтвердить запись настройки журнала.";
             }
+            panel->setEnabled(true);
+            finishOperation();
             note->setText(ok ? (temporary ? "Проба запущена на 60 секунд" : "Настройки сохранены")
                              : (temporary ? "Проба не запущена. " : "Сохранение не подтверждено. ") +
                                (error.isEmpty() ? QString("Запрос отклонён.") : error));
@@ -161,17 +156,11 @@ class Q_DECL_HIDDEN GpuModule final : public KCModule {
             ++generation;
             monitor();
         };
-        connect(proc,&QProcess::errorOccurred,this,[finish,proc](auto err) {
-            if (err==QProcess::FailedToStart) {
-                finish(false,"Не удалось запустить pkexec");
-                proc->deleteLater();
-            }
-        });
+        auto *proc=helperProcess([finish]{finish(false,"Не удалось запустить pkexec");});
         connect(proc,&QProcess::finished,this,[finish,proc](int code,QProcess::ExitStatus exit) {
             finish(code==0 && exit==QProcess::NormalExit,
                    QString::fromUtf8(proc->readAllStandardError()).trimmed().left(300));
         });
-        connect(proc,&QProcess::finished,proc,&QObject::deleteLater);
 #ifdef PX13_TEST
         const QString program=QCoreApplication::applicationFilePath();
 #else
@@ -192,7 +181,7 @@ public:
         telemetry.quit();
         telemetry.wait();
     }
-    GpuModule(QObject *parent,const KPluginMetaData &data) : KCModule(parent,data) {
+    GpuModule(QObject *parent,const KPluginMetaData &data) : SettingsModule(parent,data) {
         auto *outer=new QVBoxLayout(widget());
         outer->setSpacing(12);
         outer->addStretch();
@@ -317,11 +306,9 @@ public:
         }
         return KCModule::eventFilter(obj,event);
     }
-    void defaults() override {if (!busy) {journal->defaults();showConfig({});}}
-    void save() override {if (draft!=saved || journal->dirty()) apply(false,true);}
-    void load() override {
-        if (busy) return;
-        journal->load();
+    void defaultSettings() override {showConfig({});}
+    void writeSettings() override {if (draft!=saved || journal->dirty()) apply(false,true);}
+    void readSettings() override {
         note->clear();
         try {
             saved=config();
