@@ -23,6 +23,8 @@ class Watch {
     bool (*import)();
     int syncFile=-1,syncWatch=-1;
     bool imported=true;
+    sd_event_source *importRetry=nullptr;
+    unsigned failures=0;
 #ifndef PX13_FIXTURE
     sd_device_monitor *monitor=nullptr;
     sd_bus *bus=nullptr;
@@ -154,6 +156,21 @@ class Watch {
         std::cout<<"BAT0 watch ready"<<std::endl;
         report("op=watch stage=ready");
     }
+    void adopt(bool fresh) {
+        importRetry=sd_event_source_unref(importRetry);
+        if (fresh) failures=0;
+        imported=import();
+        if (imported) { failures=0; return; }
+        // Only retry a recorded write on the same watch. No idle polling.
+        constexpr uint64_t delays[]={250000,1000000,3000000};
+        if (failures>=std::size(delays)) return;
+        check(sd_event_add_time_relative(loop,&importRetry,CLOCK_MONOTONIC,delays[failures++],10000,
+            [](sd_event_source *,uint64_t,void *ctx) {
+                auto &w=*static_cast<Watch *>(ctx);
+                try { w.adopt(false); } catch (...) { sd_event_exit(w.loop,1); }
+                return 0;
+            },this));
+    }
     void receive() {
         alignas(inotify_event) char buffer[4096];
         ssize_t n=read(fd,buffer,sizeof(buffer));
@@ -182,14 +199,19 @@ class Watch {
         }
         if (settings) configure();
         if (detached) {
+            importRetry=sd_event_source_unref(importRetry);
+            imported=true;
             inotify_rm_watch(fd,threshold);
             report("op=watch stage=detached");
             attach();
         } else if (modified) {
             // Only a threshold write can enter the existing synchronization path.
-            imported=import();
+            adopt(true);
             sample("threshold-write");
         }
+        // Once the timed retries are spent, a wake request can retry the
+        // outstanding write even if no further BAT0 event arrives.
+        if (barrier && !modified && !imported && threshold>=0) adopt(false);
         // Acknowledge only after prior BAT0 events on this same inotify queue.
         // Our descriptor stays open, so truncation does not signal CLOSE_WRITE.
         if (barrier && imported && threshold>=0 && !detached)
@@ -199,6 +221,7 @@ public:
     explicit Watch(bool (*adopt)()):import(adopt) {}
     ~Watch() {
         unsubscribe();
+        sd_event_source_unref(importRetry);
         sd_event_source_unref(retry);
         sd_event_source_unref(timer);
         sd_event_unref(loop);

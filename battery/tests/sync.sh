@@ -30,6 +30,16 @@ start_watch
 trap 'stop_watch' EXIT
 "$ctl" boot
 test "$(cat "$limit")" = 80
+wait_for 'PX13: BAT0 op=watch stage=watch saved=80 BAT0=80 action=unchanged' log
+# A transient read error must not indefinitely block subsequent wake requests.
+echo 0 > BAT0/present
+echo 85 > "$limit"
+wait_for 'PX13: BAT0 op=watch stage=error reason=.*' log
+echo 1 > BAT0/present
+wait_for 'on 85' config/battery.conf
+"$ctl" resume 2>recovered.log
+grep -q 'stage=done' recovered.log
+test "$(cat "$limit")" = 85
 # Simulate a successful write via PowerDevil while the PX13 page is closed.
 echo 77 > "$limit"
 wait_for 'on 77' config/battery.conf
