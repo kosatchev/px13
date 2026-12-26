@@ -10,6 +10,9 @@ template<class F> void reject(F fn) {
 struct Fake {
     Config saved;
     bool full=false;
+    int staged=0;
+    int pendingSave() const {return staged;}
+    void stageSave(int n) {staged=n;}
     bool preparing=false;
     bool pending() const {return preparing;}
     void prepareFull() {preparing=true;}
@@ -41,6 +44,21 @@ struct Outage : Fake {
     }
 };
 int main(){
+    for (int goal:{90,100}) {
+        Outage device;
+        device.saved={true,80};
+        device.now=80;
+        device.failRead=3; // The write succeeds, but readback is unavailable.
+        Controller<Outage> ctrl{device};
+        reject([&]{ctrl.save({true,goal},device.saved);});
+        CHECK(device.now==goal && device.saved.limit==80);
+        device.failRead=0;
+        ctrl.importWrite();
+        CHECK(device.saved.limit==80);
+        // A subsequent, explicit external write of the same value still wins.
+        ctrl.importWrite();
+        CHECK(device.saved.limit==goal);
+    }
     for (int failRead:{2,3}) {
         Outage device;
         device.saved={true,80};

@@ -69,6 +69,9 @@ struct Sample {
     fs::path file;
     int current=100;
     bool temporary=false;
+    int staged=0;
+    int pendingSave() const {return staged;}
+    void stageSave(int n) {staged=n;}
     bool preparing=false;
     bool pending() const {return preparing;}
     void prepareFull() {preparing=true;}

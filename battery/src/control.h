@@ -40,13 +40,15 @@ template<class IO> struct Controller {
     IO &io;
     static void quiet(const char *,...) {}
     void (*log)(const char *,...) __attribute__((format(printf,1,2))) = quiet;
-    void change(int goal,int before,bool force=false,bool prepare=false) {
+    enum class Intent { normal, temporaryFull, permanent };
+    void change(int goal,int before,bool force=false,Intent intent=Intent::normal) {
         log("stage=change before=%d target=%d action=%s",before,goal,
             !force && goal==before ? "unchanged" : "write");
         if (!force && goal==before) return;
         require(io.threshold()==before,"Порог изменён извне. Обновите страницу");
         // Only a verified write may enable reapplication after sleep.
-        if (prepare) io.prepareFull();
+        if (intent==Intent::temporaryFull) io.prepareFull();
+        if (intent==Intent::permanent) io.stageSave(goal);
         io.writeThreshold(goal);
         io.settle();
         const int actual=io.threshold();
@@ -85,6 +87,7 @@ template<class IO> struct Controller {
         log("stage=restore temporary_full=%d",int(full));
         change(full ? 100 : c.limit,current,resume);
         if (!full && io.pending()) io.markFull(false);
+        io.stageSave(0);
     }
     int currentThreshold(int observed) {
         io.identify();
@@ -98,20 +101,37 @@ template<class IO> struct Controller {
         log("stage=save enabled=%d saved=%d requested=%d",int(next.enabled),expected.limit,next.limit);
         bool full=io.isFull();
         if (!next.enabled) {
+            io.stageSave(0);
             io.store(next);
             io.markFull(false);
             return;
         }
         const int old=currentThreshold(observed);
-        change(next.limit,old);
+        // The helper and the watcher are separate processes. Record the
+        // goal before writing so even a lost readback cannot be imported.
+        try {
+            change(next.limit,old,false,expected.enabled ? Intent::permanent : Intent::normal);
+        } catch (...) {
+            if (!io.pendingSave()) throw;
+            bool unchanged=false;
+            try { unchanged=io.threshold()!=next.limit; } catch (...) {}
+            if (unchanged) {
+                io.stageSave(0);
+                throw;
+            }
+            log("stage=save action=unconfirmed target=%d",next.limit);
+            throw std::runtime_error("Порог мог измениться в BAT0. Профиль не сохранён. Проверьте текущий порог");
+        }
         try {
             io.markFull(false);
             io.store(next);
         } catch (...) {
             if (full) io.markFull(true);
             if (old!=next.limit && io.threshold()==next.limit) change(old,next.limit);
+            io.stageSave(0);
             throw;
         }
+        io.stageSave(0);
     }
     void temporary(bool full,Config expected,int observed=-1) {
         auto c=io.load();
@@ -123,7 +143,7 @@ template<class IO> struct Controller {
         // Pending protects against importing our own write after interruption.
         // It never authorizes writing 100% on the next wake.
         try {
-            change(full ? 100 : c.limit,old,false,temporary);
+            change(full ? 100 : c.limit,old,false,temporary ? Intent::temporaryFull : Intent::normal);
         } catch (...) {
             // A confirmed refusal must not suppress a later explicit KDE 100%.
             // If readback is unavailable, retain only the import guard.
@@ -133,6 +153,7 @@ template<class IO> struct Controller {
             throw;
         }
         io.markFull(temporary);
+        io.stageSave(0);
     }
     // Called only for a write event, never for a startup or a device enumeration.
     void importWrite() {
@@ -140,6 +161,17 @@ template<class IO> struct Controller {
         if (!c.enabled) return;
         io.identify();
         int value=io.threshold();
+        if (const int goal=io.pendingSave()) {
+            // Consume exactly one event. Later KDE writes, even of the
+            // same value, are independent. Never suppress a different goal.
+            if (value==goal) {
+                require(io.threshold()==value,"Одновременная смена порога");
+                io.stageSave(0);
+                log("stage=watch saved=%d BAT0=%d action=skip-unconfirmed-save",c.limit,value);
+                return;
+            }
+            io.stageSave(0);
+        }
         if (externalLimit(value)) return;
         if (value==100 && (io.isFull() || io.pending())) {
             log("stage=watch saved=%d BAT0=100 action=keep-temporary",c.limit);

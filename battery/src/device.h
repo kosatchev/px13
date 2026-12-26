@@ -23,6 +23,7 @@ inline constexpr char lockPath[]="/run/px13-battery.lock";
 inline const fs::path fullPath="/run/px13-battery.full";
 #endif
 inline const fs::path pendingPath=fullPath.string()+".pending";
+inline const fs::path savePath=fullPath.string()+".save";
 inline const std::string syncPath=std::string(lockPath)+".sync";
 inline const fs::path thresholdPath=bat/"charge_control_end_threshold";
 
@@ -52,6 +53,11 @@ inline void saveConfig(const fs::path &path,Config config) {
 }
 
 struct Device {
+    int pendingSave() const { return fs::exists(savePath) ? readConfig(savePath).limit : 0; }
+    void stageSave(int goal) {
+        if (goal) saveConfig(savePath,{true,goal});
+        else fs::remove(savePath);
+    }
     bool isFull() const { return fs::exists(fullPath); }
     bool pending() const { return fs::exists(pendingPath); }
     void prepareFull() {

@@ -103,6 +103,22 @@ wait_for 'on 100' config/battery.conf
 wait_for 'PX13: BAT0 op=watch stage=watch saved=92 BAT0=100 action=imported' log
 echo 80 > "$limit"
 wait_for 'on 80' config/battery.conf
+# Drop readback after the write. When the battery returns, the watcher
+# must not persist our failed operation as a new KDE request.
+for goal in 90 100; do
+    "$ctl" save-with-logging on "on $goal" "on 80" 80 2>partial.log &
+    saving=$!
+    wait_for "$goal" "$limit"
+    echo 0 > BAT0/present
+    if wait "$saving"; then exit 1; fi
+    test ! -f config/battery-diagnostics
+    echo 1 > BAT0/present
+    wait_for "PX13: BAT0 op=watch stage=watch saved=80 BAT0=$goal action=skip-unconfirmed-save" log
+    grep -qx 'on 80' config/battery.conf
+    test ! -f temporary-full.save
+    "$ctl" restore 'on 80' "$goal"
+    test "$(cat "$limit")" = 80
+done
 # Do not overwrite KDE's 85% while its write is waiting in the watcher.
 kill -STOP "$pid"
 echo 85 > "$limit"
