@@ -1,0 +1,8 @@
+Linux before: 0
+Evaluating \_SB.PCI0.SBRG.EC0.ST8E
+Evaluation of \_SB.PCI0.SBRG.EC0.ST8E returned object 00000000060f11c9, external buffer length 18
+ [Integer] = 0000000000000000
+
+
+- 
+Linux after: 0

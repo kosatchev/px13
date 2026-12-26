@@ -3,7 +3,7 @@
         "Name": "Производительность GPU",
         "Description": "Частота встроенной графики AMD от сети и батареи",
         "Icon": "video-display",
-        "Version": "0.2.7"
+        "Version": "0.2.8"
     },
     "X-KDE-System-Settings-Parent-Category": "px13",
     "X-KDE-Keywords": "PX13,AMD,GPU,ProArt,частота,питание,графика",

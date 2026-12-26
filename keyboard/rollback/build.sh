@@ -6,7 +6,7 @@ mkdir -p ../build/tmp ../../dist
 export TMPDIR="$PWD/../build/tmp"
 stage=$(mktemp -d "$TMPDIR/kit.XXXXXX")
 source ../../common/versions.sh
-name=px13-driver-rollback-$(px13_version driver)-r2
+name=px13-driver-rollback-$(px13_version driver)-r3
 mkdir "$stage/$name"
 cp README.md rollback.sh "$stage/$name/"
 if [[ -f ../../dist/$name.tar.gz ]]; then

@@ -15,6 +15,20 @@ ProArt PX13 HN7306EA · BIOS HN7306EA.310 · Ubuntu 7.0.0-56-generic
 
 В 2026 году разработчики Linux [предложили оставить прежнее значение и сообщать о неизвестном пороге](https://lkml.iu.edu/2603.0/06532.html). Впоследствии [обсуждали возврат установки 100% для совместимости](https://lists.openwall.net/linux-kernel/2026/06/30/2762). В частности, [TLP принимал отсутствие данных за отсутствие поддержки](https://lists.openwall.net/linux-kernel/2026/08/18/1864). Это объясняет трудность простого удаления записи 100% из драйвера.
 
+## Что удалось проверить по таблице PX13
+
+[Локальный отчёт](../dsdt-check.txt) и [опубликованная бинарная DSDT](https://github.com/asus-linux-drivers/asus-dsdt-tables/blob/main/data/ASUS_ProArt_PX13_HN7306EAC_5db5f363a778) совпали по размеру 78 391 байт, Git blob и SHA-256. В архиве образец подписан HN7306EAC. Совпадение относится к таблице, а не ко всей микропрограмме EC.
+
+- SHA-256 DSDT — 5db5f363a778f62f3aaa9825c13f28f08f3157a71aab04b21dbbe4bf28e4afb8.
+- SHA-256 опубликованной расшифровки DSL — 23b5273d3dd90a0d9695ffeb60eb00ff3e246aa7b5eb9eb557d3425b4d0f89aa.
+- Для [ASUS_WMI_DEVID_RSOC](https://github.com/torvalds/linux/blob/v7.0/include/linux/platform_data/x86/asus-wmi.h#L111) идентификатор равен 0x00120057.
+
+| Путь в DSDT | Наблюдение |
+|---|---|
+| [Запись DEVS](https://github.com/asus-linux-drivers/asus-dsdt-tables/blob/main/data/ASUS_ProArt_PX13_HN7306EAC_5db5f363a778.dsl#L14733-L14742) → [SRSC](https://github.com/asus-linux-drivers/asus-dsdt-tables/blob/main/data/ASUS_ProArt_PX13_HN7306EAC_5db5f363a778.dsl#L10731-L10746) | Обычный процент передаётся первым байтом в двухбайтовой команде EC. Для 80% это 0x50, для 100% это 0x64. Отдельная ветка для аргумента 0x80 формирует 0x50 с дополнительным флагом. Назначение флага не установлено. |
+| [Чтение DSTS](https://github.com/asus-linux-drivers/asus-dsdt-tables/blob/main/data/ASUS_ProArt_PX13_HN7306EAC_5db5f363a778.dsl#L13810-L13842) | Вызывается REBC(0x05, 2). Ответ WMI строится из флагов второго байта. Первый байт в ответ не включён. |
+| [Статус BAT0, FBST](https://github.com/asus-linux-drivers/asus-dsdt-tables/blob/main/data/ASUS_ProArt_PX13_HN7306EAC_5db5f363a778.dsl#L12584-L12595) | Первый байт того же запроса сравнивается с 0x50 и 0x3C (80 и 60). При совпадении выставляется бит ограничения зарядки в статусе ACPI. Этот бит не кодирует точный процент. |
+
 ## Как отличить заряд при выключении от сброса при запуске
 
 1. Сначала подтвердить при включённом Linux, что при заряде ниже 80% и заданных 80% зарядка останавливается около этой отметки. Зафиксировать процент, фактическую энергию или ёмкость, статус и источник питания.

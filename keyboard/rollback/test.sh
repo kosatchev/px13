@@ -66,7 +66,7 @@ cp "$kit/asus-wmi.ko.zst" "$stock"
 touch blocked
 reject --rollback
 mv blocked unblocked
-echo "installed 0.2.5" > ui
+echo "installed 0.2.6" > ui
 reject --rollback
 echo "installed $keyboard" > ui
 test -f state && test -f "$override"
