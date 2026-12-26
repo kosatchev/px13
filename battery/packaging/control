@@ -1,5 +1,5 @@
 Package: px13-battery
-Version: 0.1.8
+Version: 0.1.9
 Architecture: amd64
 Section: admin
 Priority: optional
