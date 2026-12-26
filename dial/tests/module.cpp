@@ -221,6 +221,18 @@ int main(int argc, char **argv)
     page->findChild<QPushButton *>("removeProfile")->click();
     module->save();
     if (profile->count()!=1 || module->needsSave()) return 65;
+    auto second=KPluginFactory::instantiatePlugin<KCModule>(meta,&parent).plugin;
+    if (!second) return 75;
+    auto *other=second->widget()->findChild<QCheckBox *>("radialMenu");
+    if (!other) return 76;
+    other->click();
+    page->findChild<QLineEdit *>("appId")->setText("gimp");
+    page->findChild<QPushButton *>("addProfile")->click();
+    module->save();
+    second->save();
+    if (!second->needsSave() || !second->widget()->findChild<QLabel *>("dialHint")->text().contains("Черновик")) return 77;
+    second->load();
+    if (second->widget()->findChild<QComboBox *>("profile")->count()!=2) return 78;
     QFile broken(tmp.filePath("dialrc"));
     if (!broken.open(QFile::WriteOnly|QFile::Truncate)) return 70;
     broken.write("[DialPad]\nEnabled=true\nApplicationsV1=broken\n");

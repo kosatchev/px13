@@ -185,6 +185,7 @@ class Q_DECL_HIDDEN DialModule final : public KCModule {
     Q_OBJECT
     Settings saved;
     bool damagedApps=false;
+    QByteArray revision;
     QCheckBox *replaceApps;
     Profile common{};
     QMap<QString,Profile> apps;
@@ -900,7 +901,7 @@ public:
     }
     void load() override {
         journal->load();
-        saved=Settings::load(&damagedApps);
+        saved=Settings::load(&damagedApps,&revision);
         QSignalBlocker block(replaceApps);
         replaceApps->setChecked(false);
         replaceApps->setVisible(damagedApps);
@@ -916,7 +917,13 @@ public:
             setNeedsSave(true);
             return;
         }
-        if (!s.valid() || !s.save(damagedApps)) {
+        bool conflict=false;
+        if (!s.valid() || !s.save(damagedApps,&revision,&conflict)) {
+            if (conflict) {
+                hint->setText("Файл настроек изменился или занят. Черновик оставлен на странице. «Сбросить» перечитает файл и отменит правки.");
+                setNeedsSave(true);
+                return;
+            }
             if (!local) px13::userEvent("dial","Не удалось сохранить профиль",true);
             QMessageBox::warning(widget(),"DialPad",s.valid() ? "Не удалось записать параметры. Проверьте файл и перечитайте настройки." : hint->text());
             setNeedsSave(true);

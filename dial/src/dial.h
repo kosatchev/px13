@@ -1,5 +1,6 @@
 #pragma once
 #include <QString>
+#include <QByteArray>
 #include <QMap>
 #include <array>
 #include <algorithm>
@@ -118,8 +119,8 @@ struct Settings {
     }
     bool operator==(const Settings &) const = default;
     bool valid() const;
-    static Settings load(bool *damagedApps=nullptr);
-    bool save(bool replaceDamaged=false) const;
+    static Settings load(bool *damagedApps=nullptr,QByteArray *revision=nullptr);
+    bool save(bool replaceDamaged=false,QByteArray *revision=nullptr,bool *conflict=nullptr) const;
 };
 
 QString deviceName();

@@ -4,6 +4,9 @@
 #include <KConfigGroup>
 #include <QDir>
 #include <QFile>
+#include <QLockFile>
+#include <QStandardPaths>
+#include <QCryptographicHash>
 #include <cmath>
 #include <numbers>
 
@@ -11,6 +14,19 @@ namespace {
 QString configPath()
 {
     return qEnvironmentVariable("PX13_DIAL_CONFIG", QStringLiteral("px13dialrc"));
+}
+QString localConfigFile() {
+    const auto path=configPath();
+    if (QDir::isAbsolutePath(path)) return path;
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)).filePath(path);
+}
+
+QByteArray snapshot() {
+    QFile f(localConfigFile());
+    if (!f.exists()) return "absent";
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!f.open(QIODevice::ReadOnly) || !hash.addData(&f) || f.error()!=QFile::NoError) return {};
+    return hash.result();
 }
 struct Field { const char *name; int Settings::*member; };
 constexpr Field fields[] = {
@@ -89,8 +105,9 @@ bool Settings::valid() const
         2*x >= diameter && 2*y >= diameter;
 }
 
-Settings Settings::load(bool *damagedApps)
+Settings Settings::load(bool *damagedApps,QByteArray *revision)
 {
+    if (revision) *revision=snapshot();
     KConfig file(configPath(), KConfig::SimpleConfig);
     KConfigGroup group(&file, "DialPad");
     Settings s;
@@ -140,13 +157,20 @@ Settings Settings::load(bool *damagedApps)
     }
     damaged|=group.hasKey("ApplicationsV1") &&
         !Profiles::loadApps(s,group.readEntry("ApplicationsV1",QByteArray{}));
+    if (revision && *revision!=snapshot()) revision->clear();
     if (damagedApps) *damagedApps=damaged;
     if (damaged) s.enabled=false; // Never silently run common bindings for every app.
     return s;
 }
 
-bool Settings::save(bool replaceDamaged) const
+bool Settings::save(bool replaceDamaged,QByteArray *revision,bool *conflict) const
 {
+    if (conflict) *conflict=false;
+    QLockFile lock(localConfigFile()+".px13-lock");
+    if (!lock.tryLock(0) || (revision && (revision->isEmpty() || *revision!=snapshot()))) {
+        if (conflict) *conflict=true;
+        return false;
+    }
     auto profile=Profile::from(*this);
     if (!valid() || !profile.valid()) return false;
     bool damaged=false;
@@ -171,7 +195,12 @@ bool Settings::save(bool replaceDamaged) const
     group.writeEntry("Enabled",enabled);
     group.writeEntry("AutoStart",autoStart);
     group.writeEntry("ExitTapArea",QString::fromLatin1(exitAreas[int(exitArea)].id));
-    return file.syncNow();
+    if (!file.syncNow()) return false;
+    if (revision) {
+        *revision=snapshot();
+        if (revision->isEmpty()) return false;
+    }
+    return true;
 }
 
 QString deviceName() { return QStringLiteral("ASCP1A03:00 093A:3034 Touchpad"); }

@@ -102,6 +102,17 @@ int main(int argc, char **argv)
     CHECK(legacy.open(QFile::WriteOnly|QFile::Truncate));
     legacy.write("[DialPad]\nStepDegrees=15\nTap=invalid\nActivationMs=650\n");
     legacy.close();
+    {
+        QByteArray a,b;
+        auto first=Settings::load(nullptr,&a), second=Settings::load(nullptr,&b);
+        first.apps["gimp"]=Profile::from(first);
+        CHECK(first.save(false,&a));
+        second.light=false;
+        bool conflict=false;
+        CHECK(!second.save(false,&b,&conflict) && conflict && Settings::load()==first);
+        first.apps.clear();
+        CHECK(first.save(false,&a));
+    }
     auto old=Settings::load();
     CHECK(old.step==15 && old.light && old.tap==Action::None && old.clockwise==Action::Louder);
     CHECK(old.exitArea==ExitArea::GestureOnly);
