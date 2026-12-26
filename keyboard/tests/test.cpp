@@ -13,6 +13,7 @@
 #include <QThread>
 #include <QElapsedTimer>
 #include <QPushButton>
+#include <QProcess>
 #include <QTemporaryDir>
 
 using namespace keyboard;
@@ -185,13 +186,27 @@ int main(int argc, char **argv) {
             wait();
             CHECK(!module->needsSave() && read("state/profile").startsWith("12,67,100\n"));
         }
+        auto *restore=page->findChild<QPushButton *>("restoreSteps");
+        CHECK(restore);
+        // Feed identical bytes to the settings page and the boot helper.
+        auto checkSelection=[&](const QByteArray &line,bool valid) {
+            replaceFile("state/profile","12,67,100\n"+line);
+            module->load();
+            CHECK(restore->isEnabled()==valid);
+            const int rc=QProcess::execute(QCoreApplication::applicationDirPath()+"/control-mock",{"restore"});
+            CHECK(rc==(valid ? 0 : 5));
+            CHECK(read("led/px13_steps")=="12,67,100");
+        };
+        for (auto line:{"+12\n"," 12\n","12 \n","00012\n","999\n","0\n","13\n","12\n\n","\n"})
+            checkSelection(line,false);
+        checkSelection(QByteArray("12\0\n",4),false);
+        for (auto line:{"100\n","012\n","67","12\n"}) checkSelection(line,true);
         auto resetDriver=[] {
             QFile f("led/px13_steps");
             CHECK(f.open(QIODevice::WriteOnly|QIODevice::Truncate) && f.write("factory")==7);
         };
         resetDriver();
         module->load();
-        auto *restore=page->findChild<QPushButton *>("restoreSteps");
         CHECK(restore && restore->isEnabled() && !custom->isChecked() && !module->needsSave());
         logging->click();
         module->save();

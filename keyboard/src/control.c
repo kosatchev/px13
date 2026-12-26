@@ -12,7 +12,7 @@
 #include <syslog.h>
 #include <unistd.h>
 #include "steps.h"
-#include "profile-revision.h"
+#include "profile.h"
 
 #ifdef MOCK_DEVICE
 #define LED "led/"
@@ -55,10 +55,7 @@ static bool write_checked(const char *path, const char *value)
 
 static int number(const char *s)
 {
-	if (!*s || strlen(s) > 3 || strspn(s, "0123456789") != strlen(s))
-		return -1;
-	int n = atoi(s);
-	return n <= 255 ? n : -1;
+	return px13_parse_byte(s, strlen(s));
 }
 
 static int factory_code(int level)

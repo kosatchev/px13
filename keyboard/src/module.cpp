@@ -1,5 +1,5 @@
 #include "trial.h"
-#include "profile-revision.h"
+#include "profile.h"
 #include "SettingsModule.h"
 #include <KCModule>
 #include <KPluginFactory>
@@ -471,10 +471,12 @@ public:
             char stamp[PX13_STAMP_LENGTH];
             expectedDisk=px13_profile_stamp(profile.handle(),stamp) ? QString::fromLatin1(stamp) : QString{};
         }
-        const auto lines=raw.split('\n');
-        const int chosen=lines.value(1).toInt();
+        // Like read_value() in the helper, drop at most one final newline.
+        const auto lines=(raw.endsWith('\n') ? raw.chopped(1) : raw).split('\n');
+        const auto selection=lines.value(1);
+        const int chosen=px13_parse_byte(selection.constData(),selection.size());
         stored=Presets{};
-        const bool valid=!exists || (!oversize && readable && lines.size()==3 && lines.last().isEmpty() && profile.atEnd() &&
+        const bool valid=!exists || (!oversize && readable && lines.size()==2 && profile.atEnd() &&
             readSteps(lines.first(),chosen,stored) && stored.selected==chosen);
         saved=valid ? stored : Presets{};
         const auto live=input.open(QIODevice::ReadOnly) ? input.read(320).trimmed() : QByteArray{};
