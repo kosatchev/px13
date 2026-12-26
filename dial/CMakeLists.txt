@@ -30,7 +30,7 @@ target_compile_definitions(px13-dial PRIVATE PX13_VERSION="${PROJECT_VERSION}")
 target_include_directories(px13-dial PRIVATE ${EVDEV_INCLUDE})
 target_link_libraries(px13-dial PRIVATE dial ${EVDEV_LIB})
 
-add_library(kcm_px13_dial MODULE src/module.cpp)
+add_library(kcm_px13_dial MODULE src/module.cpp src/preview.cpp)
 set_target_properties(kcm_px13_dial PROPERTIES PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/plasma/kcms/systemsettings_qwidgets")
 target_link_libraries(kcm_px13_dial PRIVATE dial Qt6::Widgets Qt6::DBus KF6::KCMUtils KF6::CoreAddons)
