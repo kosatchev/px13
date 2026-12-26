@@ -136,12 +136,14 @@ class Q_DECL_HIDDEN BatteryModule final : public KCModule {
             try {
                 auto latest=device.load();
                 if (!valid || latest!=saved) {
-                    const bool clean=!valid || draft==saved;
+                    // A failed read changes availability, not whether the
+                    // user has edited the last successfully loaded profile.
+                    const bool clean=draft==saved;
                     valid=true;
                     saved=latest;
                     if (clean) showConfig(latest);
                     result->setText(clean ? "Порог обновлён из системных настроек." :
-                        "Порог изменён извне. Ваш выбор ещё не применён.");
+                        "Настройки перечитаны. Ваш выбор ещё не применён.");
                 }
             } catch (const std::exception &e) {
                 valid=false;

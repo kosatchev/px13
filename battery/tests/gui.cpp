@@ -71,6 +71,22 @@ int main(int argc,char **argv) {
     limit->click();
     m->save();
     CHECK(text->text().endsWith("85%") && battery::readLine(file)=="on 85");
+    // A temporary parse failure must not make an edited form clean.
+    auto sample=[&] {page->hide(); page->show(); app.processEvents();};
+    box->setValue(83);
+    { std::ofstream out(file); out << "on "; }
+    sample();
+    CHECK(!box->isEnabled() && box->value()==83 && m->needsSave());
+    battery::saveConfig(file,{true,85});
+    sample();
+    CHECK(box->isEnabled() && box->value()==83 && m->needsSave());
+    m->load();
+    CHECK(box->value()==85 && !m->needsSave());
+    { std::ofstream out(file); out << "on "; }
+    sample();
+    battery::saveConfig(file,{true,84});
+    sample();
+    CHECK(box->value()==84 && !m->needsSave());
     // External sync while the page is hidden. Preserve a local edit on conflict.
     battery::saveConfig(file,{true,78});
     page->hide();
