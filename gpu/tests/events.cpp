@@ -440,6 +440,60 @@ int main() {
     CHECK(stale && d.paused && d.dev.s==stock && d.dev.writes==writesAtSave+3);
     CHECK(config().mains.caps[1]==1300);
     d.apply("save",saveRequest(original,config()));
+    // A previous file conflict forbids automatic reapplication, but not
+    // releasing a new limit that the user explicitly tried to save.
+    enum class DuringRollback { normal, wake, foreign, exhausted };
+    for (auto event:{DuringRollback::normal,DuringRollback::wake,DuringRollback::foreign,DuringRollback::exhausted})
+    for (int step=0;step<=3;++step) {
+        if (!step && event!=DuringRollback::normal) continue;
+        auto external=original,requested=original;
+        external.mains.caps[1]=1300;
+        requested.mains.caps[1]=1700;
+        atomicFile(configFile,encode(external));
+        d.refresh();
+        CHECK(d.paused && d.dev.s==stock && !d.dev.r);
+        const auto conflictStatus=readText(statusPath);
+        const int before=d.dev.writes;
+        if (step) d.dev.fail=before+3+step;
+        const auto tmp=configFile.string()+".new";
+        CHECK(fs::create_directory(tmp));
+        bool rejected=false;
+        try {d.apply("save-log-on",saveRequest(requested,external));}
+        catch (const std::runtime_error &) {rejected=true;}
+        CHECK(fs::remove(tmp));
+        CHECK(rejected && config()==external && d.settings==original && d.paused);
+        CHECK(!px13::enabledAt(loggingPath) && !d.trial && !d.timer);
+        if (step) {
+            CHECK(d.retry && d.attempts==1 && d.inhibitor>=0 && d.dev.r);
+            const int count=d.dev.writes;
+            d.refresh();
+            CHECK(d.dev.writes==count && d.retry);
+            if (event==DuringRollback::wake) {
+                d.dev.failures=1;
+                sleepSignal(true);
+                CHECK(!d.retry && d.inhibitor<0);
+                sleepSignal(false);
+                if (d.retry) fire(d.retry);
+            } else if (event==DuringRollback::foreign) {
+                d.dev.s.high=1600;
+                fire(d.retry);
+                CHECK(d.dev.writes==count && d.dev.s.high==1600 && !d.dev.r);
+                d.dev.s=stock;
+            } else if (event==DuringRollback::exhausted) {
+                d.dev.failures=3;
+                for (int i=0;i<3;i++) fire(d.retry);
+                CHECK(d.dev.r && !d.dev.failures && readText(statusPath).find("Не удалось снять")!=std::string::npos);
+            } else fire(d.retry);
+        }
+        CHECK(!d.retry && !d.attempts && d.inhibitor<0 && d.paused);
+        if (event==DuringRollback::normal || event==DuringRollback::wake)
+            CHECK(d.dev.s==stock && !d.dev.r && readText(statusPath)==conflictStatus);
+        const int released=d.dev.writes;
+        d.refresh();
+        CHECK(d.dev.writes==released && d.paused && config()==external);
+        d.apply("save",saveRequest(original,external));
+        CHECK(d.dev.s.high==2000 && !d.paused);
+    }
     selected=0;
     d.refresh();
     for (auto cmd:{"trial","save","event"}) {

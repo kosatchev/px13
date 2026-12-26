@@ -84,6 +84,10 @@ template<class Hardware> struct Daemon {
     sd_device_monitor *monitor=nullptr;
     sd_bus *bus=nullptr;
     sd_event_source *timer=nullptr,*retry=nullptr;
+    // Permission to apply a profile and the obligation to finish a
+    // transaction are independent. Sleep can suspend the retry timer.
+    enum class Recovery { none, release, profile };
+    Recovery recovery=Recovery::none;
     unsigned attempts=0;
     Hardware dev;
     Control<Hardware> control{dev};
@@ -98,6 +102,7 @@ template<class Hardware> struct Daemon {
     }
     void clearRetry() {
         retry=sd_event_source_unref(retry);
+        recovery=Recovery::none;
         attempts=0;
     }
     void pause(std::string reason) {
@@ -137,31 +142,37 @@ template<class Hardware> struct Daemon {
         clearRetry();
         uninhibit();
     }
-    enum class Recovery { release, profile };
-    static int recover(sd_event_source *,uint64_t,void *ctx) {
-        auto &d=*static_cast<Daemon*>(ctx);
-        d.retry=sd_event_source_unref(d.retry);
-        if (d.sleeping || d.paused) return 0;
-        // Release first. refresh() revalidates the file and power source
-        // even if sleep superseded the delayed recovery.
+    void recover() noexcept {
+        retry=sd_event_source_unref(retry);
+        if (sleeping) return;
         try {
-            d.control.release(true);
-            d.uninhibit();
-            d.refresh();
-        } catch (const OwnershipLost &e) { d.lost(e); }
-        catch (const std::exception &e) { d.retryRecovery(e.what(),Recovery::release); }
-        return 0;
+            // release() rechecks the transaction and the live GPU before
+            // each attempt. Only refresh() may reapply a validated profile.
+            control.release(true);
+            uninhibit();
+            recovery=Recovery::none;
+            if (paused) {
+                clearRetry();
+                report(pauseReason);
+            } else refresh();
+        } catch (const OwnershipLost &e) { lost(e); }
+        catch (const std::exception &e) { retryRecovery(e.what(),Recovery::release); }
     }
     void retryRecovery(const char *reason,Recovery step) {
         // Release and reapply share the same bounded number of attempts.
         constexpr unsigned delays[]={1,3,10};
+        recovery=step;
         if (retry || sleeping) {
             report(std::string("Ошибка возврата GPU: ")+reason,true);
             return;
         }
         if (attempts<std::size(delays)) {
             const unsigned delay=delays[attempts++];
-            if (sd_event_add_time_relative(loop,&retry,CLOCK_BOOTTIME,delay*1000000ULL,10000,recover,this)>=0) {
+            if (sd_event_add_time_relative(loop,&retry,CLOCK_BOOTTIME,delay*1000000ULL,10000,
+                [](sd_event_source *,uint64_t,void *ctx) {
+                    static_cast<Daemon*>(ctx)->recover();
+                    return 0;
+                },this)>=0) {
                 report(std::string("Ошибка возврата GPU: ")+reason+". Повтор через "+std::to_string(delay)+" с",true);
                 return;
             }
@@ -235,7 +246,7 @@ template<class Hardware> struct Daemon {
         return {source+" · "+(trial ? "Проба 60 с · " : "")+labels[in.profile]+" · "+
                 (cap ? std::to_string(cap)+" МГц" : "штатное управление"),cap,ac};
     }
-    bool sync(std::optional<bool> trialAC=std::nullopt,const std::string *request=nullptr) {
+    std::optional<std::string> sync(std::optional<bool> trialAC=std::nullopt,const std::string *request=nullptr) {
         const auto plan=selectProfile(trialAC);
         if (plan.cap) {
             require(clearDpm(bus),"Служба профилей питания уже управляет GPU через amdgpu_dpm");
@@ -243,14 +254,13 @@ template<class Hardware> struct Daemon {
             // Power and inhibitor queries may block. A save is based on
             // the caller's old file, not the new settings being applied.
             if (request) checkedSave(*request);
-            else if (!currentProfile()) return false;
+            else if (!currentProfile()) return {};
             control.set(plan.cap,plan.ac);
             require(dev.load().has_value(),"Источник питания изменился");
         } else stop();
         // Catch an edit during the transaction before reporting success.
-        if (!request && !sleeping && !currentProfile()) return false;
-        report(plan.status);
-        return true;
+        if (!request && !sleeping && !currentProfile()) return {};
+        return plan.status;
     }
     // Only an explicit, version-checked save can replace the cached profile.
     // A trial grants no permission to restore a different one afterwards.
@@ -263,8 +273,10 @@ template<class Hardware> struct Daemon {
             fault(e.what(),Failure::reapply);
             return false;
         }
-        stop();
-        pause(profileConflict);
+        cancel();
+        paused=true;
+        pauseReason=profileConflict;
+        recover();
         return false;
     }
     void refresh() noexcept {
@@ -275,7 +287,10 @@ template<class Hardware> struct Daemon {
         }
         try {
             if (!sleeping && !currentProfile()) return;
-            if (sync()) clearRetry();
+            if (auto status=sync()) {
+                clearRetry();
+                report(*status);
+            }
         }
         catch (const OwnershipLost &e) { lost(e); }
         catch (const TransientWrite &e) {
@@ -291,8 +306,14 @@ template<class Hardware> struct Daemon {
         d.refresh();
         return 0;
     }
+    void rollbackRequest() noexcept {
+        cancel();
+        if (recovery!=Recovery::none) return;
+        if (paused) recover();
+        else refresh();
+    }
     void apply(std::string cmd,const std::string &value) {
-        require(!retry || cmd=="logging","Идёт восстановление GPU. Повторите после завершения");
+        require(recovery==Recovery::none || cmd=="logging","Идёт восстановление GPU. Повторите после завершения");
         if (cmd=="logging") {
             px13::diagnosticsAt(loggingPath,px13::loggingMode(value));
             std::cerr<<"event=logging-"<<value<<'\n';
@@ -304,11 +325,13 @@ template<class Hardware> struct Daemon {
                 if (!currentProfile()) throw std::runtime_error(pauseReason);
                 trial=cap;
                 check(sd_event_add_time_relative(loop,&timer,CLOCK_BOOTTIME,60000000,10000,timeout,this));
-                if (!sync(cmd=="trial")) throw std::runtime_error(pauseReason);
+                auto status=sync(cmd=="trial");
+                if (!status) throw std::runtime_error(pauseReason);
                 paused=false;
                 pauseReason.clear();
+                report(*status);
             } catch (const OwnershipLost &e) { lost(e); throw; }
-            catch (...) { cancel(); if (paused) stop(); else refresh(); throw; }
+            catch (...) { rollbackRequest(); throw; }
         } else {
             require(cmd=="save" || cmd=="save-log-on" || cmd=="save-log-off","Неизвестное действие");
             // Compare before canceling a trial, touching the log marker or writing GPU state.
@@ -327,11 +350,13 @@ template<class Hardware> struct Daemon {
         cancel();
         settings=next;
         try {
-            sync(std::nullopt,&request);
+            auto status=sync(std::nullopt,&request);
+            require(status.has_value(),"Профиль GPU изменился");
             checkedSave(request);
             atomicFile(configFile,encode(settings));
             paused=false;
             pauseReason.clear();
+            report(*status);
             if (px13::enabledAt(loggingPath)) std::cerr<<"event=profile-saved "<<encode(settings);
         } catch (const OwnershipLost &e) {
             settings=before;
@@ -339,7 +364,7 @@ template<class Hardware> struct Daemon {
             throw;
         } catch (...) {
             settings=before;
-            if (paused) stop(); else refresh();
+            rollbackRequest();
             throw;
         }
     }
@@ -402,12 +427,13 @@ template<class Hardware> struct Daemon {
         if (sd_bus_message_read(msg,"b",&going)<=0) return 0;
         d.sleeping=going;
         if (going) {
-            d.clearRetry();
+            d.retry=sd_event_source_unref(d.retry);
             d.fault("Сон · управление приостановлено",Failure::sleep);
             d.uninhibit();
         } else {
             if (px13::enabledAt(loggingPath)) std::cerr<<"event=resume\n";
-            d.refresh();
+            if (d.recovery!=Recovery::none) d.recover();
+            else d.refresh();
         }
         return 0;
     }
