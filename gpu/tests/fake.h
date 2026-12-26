@@ -1,11 +1,12 @@
 struct Fake {
     State s=stock;
-    int writes=0,staged=0,fail=0,unplug=0;
+    int failures=0,writes=0,staged=0,fail=0,unplug=0;
     bool ac=true;
     std::optional<Record> r;
     void change() {
         writes++;
         if (unplug==writes) ac=!ac;
+        if (failures>0) {--failures; throw std::runtime_error("сбой сброса");}
         if (fail==writes) throw std::runtime_error("сбой");
     }
     void mode(std::string m) {change();s.mode=m;}

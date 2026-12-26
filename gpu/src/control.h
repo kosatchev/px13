@@ -69,7 +69,7 @@ template<class IO> struct Control {
             io.clear();
             // Idle recovery accepts an already restored GPU. During a live
             // policy change only PX13's own reset may silently end ownership.
-            if (monitor && r.phase==active)
+            if (monitor && (r.phase==active || r.phase==resetting))
                 throw OwnershipLost("Стороннее управление вернуло GPU в auto");
             return;
         }

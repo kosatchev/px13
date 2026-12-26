@@ -85,7 +85,8 @@ template<class Hardware> struct Daemon {
     sd_event *loop=nullptr;
     sd_device_monitor *monitor=nullptr;
     sd_bus *bus=nullptr;
-    sd_event_source *timer=nullptr;
+    sd_event_source *timer=nullptr,*retry=nullptr;
+    unsigned attempts=0;
     Hardware dev;
     Control<Hardware> control{dev};
     Config settings;
@@ -97,9 +98,14 @@ template<class Hardware> struct Daemon {
         if (inhibitor>=0) close(inhibitor);
         inhibitor=-1;
     }
+    void clearRetry() {
+        retry=sd_event_source_unref(retry);
+        attempts=0;
+    }
     void lost(const OwnershipLost &e) {
         cancel();
         uninhibit();
+        clearRetry();
         paused=true;
         pauseReason=std::string(e.what())+". Автоматика приостановлена до применения настроек или пробы.";
         report(pauseReason,true);
@@ -107,6 +113,7 @@ template<class Hardware> struct Daemon {
     ~Daemon() {
         sd_device_monitor_unref(monitor);
         sd_event_source_unref(timer);
+        clearRetry();
         uninhibit();
         sd_bus_flush_close_unref(bus);
         sd_event_unref(loop);
@@ -126,12 +133,39 @@ template<class Hardware> struct Daemon {
     void stop(bool monitor=true) {
         cancel();
         control.release(monitor);
+        clearRetry();
         uninhibit();
+    }
+    void retryRelease(const char *reason) {
+        constexpr unsigned delays[]={1,3,10};
+        if (retry || sleeping) {
+            report(std::string("Ошибка возврата GPU: ")+reason,true);
+            return;
+        }
+        if (attempts<std::size(delays)) {
+            const unsigned delay=delays[attempts++];
+            if (sd_event_add_time_relative(loop,&retry,CLOCK_BOOTTIME,delay*1000000ULL,10000,
+                    [](sd_event_source *,uint64_t,void *ctx) {
+                        auto &d=*static_cast<Daemon*>(ctx);
+                        d.retry=sd_event_source_unref(d.retry);
+                        if (d.sleeping) return 0;
+                        try {
+                            d.stop();
+                            d.refresh();
+                        } catch (const OwnershipLost &e) { d.lost(e); }
+                        catch (const std::exception &e) { d.retryRelease(e.what()); }
+                        return 0;
+                    },this)>=0) {
+                report(std::string("Ошибка возврата GPU: ")+reason+". Повтор через "+std::to_string(delay)+" с",true);
+                return;
+            }
+        }
+        lost(OwnershipLost(std::string("Не удалось снять лимит GPU. Проверьте режим AMDGPU. Причина: ")+reason));
     }
     void fault(const char *text,bool error=true) noexcept {
         try { stop(); report(text,error); }
         catch (const OwnershipLost &e) { lost(e); }
-        catch (const std::exception &e) { report(std::string("Ошибка возврата: ")+e.what(),true); }
+        catch (const std::exception &e) { retryRelease(e.what()); }
     }
     void inhibit() {
         if (inhibitor>=0) return;
@@ -197,6 +231,7 @@ template<class Hardware> struct Daemon {
                (cap ? std::to_string(cap)+" МГц" : "штатное управление"));
     }
     void refresh() noexcept {
+        if (retry) return;
         if (paused) {
             if (!sleeping) report(pauseReason);
             return;
@@ -213,6 +248,7 @@ template<class Hardware> struct Daemon {
         return 0;
     }
     void apply(std::string cmd,const std::string &value) {
+        require(!retry || cmd=="logging","Идёт восстановление GPU. Повторите после завершения");
         if (cmd=="logging") {
             px13::diagnosticsAt(loggingPath,px13::loggingMode(value));
             std::cerr<<"event=logging-"<<value<<'\n';
@@ -314,6 +350,7 @@ template<class Hardware> struct Daemon {
         if (sd_bus_message_read(msg,"b",&going)<=0) return 0;
         d.sleeping=going;
         if (going) {
+            d.clearRetry();
             d.fault("Сон · управление приостановлено",false);
             d.uninhibit();
         } else {

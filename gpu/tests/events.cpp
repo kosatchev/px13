@@ -114,6 +114,35 @@ int main() {
     check(sd_event_run(d.loop,1000000));
     CHECK(!d.timer && !d.trial && !d.dev.r && d.dev.s==stock);
     CHECK(d.inhibitor<0);
+    auto fire=[&](sd_event_source *source) {
+        CHECK(source);
+        check(sd_event_source_set_time(source,1));
+        CHECK(sd_event_run(d.loop,1000000)>0);
+    };
+    for (int scenario:{0,1,2,3}) {
+        verifyTrial(2000);
+        d.dev.failures=scenario==1 ? 5 : 2;
+        fire(d.timer);
+        CHECK(!d.timer && d.retry && d.attempts==1 && d.dev.s.high==2000);
+        const auto count=d.dev.writes;
+        if (scenario==2) d.dev.s.high=1800;
+        if (scenario==3) d.dev.s=stock;
+        fire(d.retry);
+        if (!scenario) CHECK(d.dev.s==stock && !d.paused && !d.dev.r);
+        if (scenario==1) {
+            CHECK(d.attempts==2);
+            fire(d.retry);
+            CHECK(d.attempts==3);
+            fire(d.retry);
+            CHECK(d.paused && d.dev.r && readText(statusPath).find("Не удалось снять")!=std::string::npos);
+        }
+        if (scenario>=2) CHECK(d.paused && !d.dev.r && count==d.dev.writes);
+        CHECK(!d.retry && d.inhibitor<0);
+        if (scenario==2) d.dev.s=stock;
+        d.apply("save",encode(Config{}));
+        CHECK(d.dev.s==stock && !d.dev.r);
+        fs::remove(configFile);
+    }
     verifyTrial(1500);
     d.dev.ac=false;
     d.refresh();
