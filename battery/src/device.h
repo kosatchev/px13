@@ -61,6 +61,7 @@ struct Device {
     }
     bool isFull() const { return fs::exists(fullPath); }
     bool pending() const { return fs::exists(pendingPath); }
+    void clearPendingFull() { fs::remove(pendingPath); }
     void prepareFull() {
         int fd=open(pendingPath.c_str(),O_CREAT|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0644);
         require(fd>=0 && close(fd)==0,"Не удалось подготовить временную зарядку");
@@ -71,7 +72,7 @@ struct Device {
             fs::rename(pendingPath,fullPath);
         } else {
             fs::remove(fullPath);
-            fs::remove(pendingPath);
+            clearPendingFull();
         }
     }
     Config load() const { return readConfig(configPath); }

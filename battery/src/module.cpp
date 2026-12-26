@@ -75,6 +75,7 @@ struct Sample {
     bool preparing=false;
     bool pending() const {return preparing;}
     void prepareFull() {preparing=true;}
+    void clearPendingFull() {preparing=false;}
     bool isFull() const {return temporary;}
     void markFull(bool v) {preparing=false;temporary=v;}
     Config load() const { return readConfig(file); }

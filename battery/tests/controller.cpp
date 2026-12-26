@@ -16,6 +16,7 @@ struct Fake {
     bool preparing=false;
     bool pending() const {return preparing;}
     void prepareFull() {preparing=true;}
+    void clearPendingFull() {preparing=false;}
     bool isFull() const {return full;}
     void markFull(bool value) {preparing=false;full=value;}
     int now=100,writes=0,waits=0,reads=0,delay=0;
@@ -43,7 +44,32 @@ struct Outage : Fake {
         return Fake::threshold();
     }
 };
+struct ConcurrentWrite : Fake {
+    int external=85;
+    void stageSave(int goal) {
+        Fake::stageSave(goal);
+        if (goal) now=external;
+    }
+    void prepareFull() {Fake::prepareFull(); now=external;}
+};
 int main(){
+    // The other writer is independent of our lock and may run during fsync.
+    // Even an identical goal must be attributed to the actual writer.
+    for (bool full:{false,true}) for (int external:{85,full ? 100 : 90}) {
+        ConcurrentWrite bat;
+        bat.external=external;
+        bat.saved={true,80};
+        bat.now=80;
+        Controller<ConcurrentWrite> ctrl{bat};
+        reject([&]{
+            if (full) ctrl.temporary(true,bat.saved,80);
+            else ctrl.save({true,90},bat.saved,80);
+        });
+        CHECK(!bat.writes && !bat.full && !bat.pending() && !bat.pendingSave());
+        CHECK(bat.now==external && bat.saved.limit==80);
+        ctrl.importWrite();
+        CHECK(bat.saved.limit==external);
+    }
     for (int goal:{90,100}) {
         Outage device;
         device.saved={true,80};

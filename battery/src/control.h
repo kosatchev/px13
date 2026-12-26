@@ -45,15 +45,38 @@ template<class IO> struct Controller {
         log("stage=change before=%d target=%d action=%s",before,goal,
             !force && goal==before ? "unchanged" : "write");
         if (!force && goal==before) return;
-        require(io.threshold()==before,"Порог изменён извне. Обновите страницу");
-        // Only a verified write may enable reapplication after sleep.
-        if (intent==Intent::temporaryFull) io.prepareFull();
+        // Prepare the watcher's import guard before the last BAT0 read. A
+        // different client can finish a write while we are staging the file.
+        const int previous=intent==Intent::permanent ? io.pendingSave() : 0;
+        const bool prepare=intent==Intent::temporaryFull && !io.pending();
+        if (prepare) io.prepareFull();
         if (intent==Intent::permanent) io.stageSave(goal);
-        io.writeThreshold(goal);
-        io.settle();
-        const int actual=io.threshold();
-        log("stage=readback target=%d BAT0=%d",goal,actual);
-        require(actual==goal,"Драйвер не подтвердил порог. Проверьте текущее значение");
+        bool attempted=false;
+        try {
+            require(io.threshold()==before,"Порог изменён извне. Обновите страницу");
+            attempted=true;
+            io.writeThreshold(goal);
+            io.settle();
+            const int actual=io.threshold();
+            log("stage=readback target=%d BAT0=%d",goal,actual);
+            require(actual==goal,"Драйвер не подтвердил порог. Проверьте текущее значение");
+        } catch (...) {
+            if (intent==Intent::normal) throw;
+            // Before the write, even a matching goal is external. After a
+            // write with lost readback keep the guard until the event arrives.
+            bool discard=!attempted;
+            if (attempted) {
+                try { discard=io.threshold()!=goal; } catch (...) {}
+            }
+            if (discard) {
+                if (prepare) io.clearPendingFull();
+                if (intent==Intent::permanent) io.stageSave(previous);
+            } else if (intent==Intent::permanent) {
+                log("stage=save action=unconfirmed target=%d",goal);
+                throw std::runtime_error("Порог мог измениться в BAT0. Профиль не сохранён. Проверьте текущий порог");
+            } else log("stage=temporary action=unconfirmed");
+            throw;
+        }
     }
     // A lower external limit cannot be stored in this UI. Do not silently
     // replace it on wake, even if the resume hook runs before inotify.
@@ -110,21 +133,7 @@ template<class IO> struct Controller {
             return;
         }
         const int old=currentThreshold(observed);
-        // The helper and the watcher are separate processes. Record the
-        // goal before writing so even a lost readback cannot be imported.
-        try {
-            change(next.limit,old,false,expected.enabled ? Intent::permanent : Intent::normal);
-        } catch (...) {
-            if (!io.pendingSave()) throw;
-            bool unchanged=false;
-            try { unchanged=io.threshold()!=next.limit; } catch (...) {}
-            if (unchanged) {
-                io.stageSave(0);
-                throw;
-            }
-            log("stage=save action=unconfirmed target=%d",next.limit);
-            throw std::runtime_error("Порог мог измениться в BAT0. Профиль не сохранён. Проверьте текущий порог");
-        }
+        change(next.limit,old,false,expected.enabled ? Intent::permanent : Intent::normal);
         try {
             io.markFull(false);
             io.store(next);
@@ -145,16 +154,7 @@ template<class IO> struct Controller {
         const bool temporary=full && c.enabled && c.limit!=100;
         // Pending protects against importing our own write after interruption.
         // It never authorizes writing 100% on the next wake.
-        try {
-            change(full ? 100 : c.limit,old,false,temporary ? Intent::temporaryFull : Intent::normal);
-        } catch (...) {
-            // A confirmed refusal must not suppress a later explicit KDE 100%.
-            // If readback is unavailable, retain only the import guard.
-            try {
-                if (temporary && io.pending() && io.threshold()!=100) io.markFull(false);
-            } catch (...) { log("stage=temporary action=unconfirmed"); }
-            throw;
-        }
+        change(full ? 100 : c.limit,old,false,temporary ? Intent::temporaryFull : Intent::normal);
         io.markFull(temporary);
         io.stageSave(0);
     }
