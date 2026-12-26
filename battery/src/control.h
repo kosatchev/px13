@@ -62,7 +62,7 @@ template<class IO> struct Controller {
         log("stage=conflict BAT0=%d action=external-out-of-range",value);
         return true;
     }
-    void boot(bool resume=false,int observed=-1) {
+    void boot(bool resume=false,int observed=-1,bool continuous=true) {
         Config c=io.load();
         log("stage=config enabled=%d saved=%d",int(c.enabled),c.limit);
         if (!c.enabled) return;
@@ -78,6 +78,10 @@ template<class IO> struct Controller {
         }
         if (externalLimit(current)) return;
         const bool full=io.isFull();
+        if (resume && !continuous && current!=(full ? 100 : c.limit)) {
+            log("stage=conflict BAT0=%d action=skip-watch-gap",current);
+            return;
+        }
         log("stage=restore temporary_full=%d",int(full));
         change(full ? 100 : c.limit,current,resume);
         if (!full && io.pending()) io.markFull(false);

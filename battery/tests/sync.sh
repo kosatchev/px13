@@ -40,6 +40,22 @@ wait_for 'on 85' config/battery.conf
 "$ctl" resume 2>recovered.log
 grep -q 'stage=done' recovered.log
 test "$(cat "$limit")" = 85
+stop_watch
+echo 89 > "$limit"
+"$ctl" resume 2>offline.log
+grep -q 'skip-watch-gap' offline.log
+test "$(cat "$limit")" = 89
+echo 91 > "$limit"
+start_watch
+"$ctl" resume 2>restart.log
+grep -q 'skip-watch-gap' log
+test "$(cat "$limit")" = 91
+grep -qx 'on 85' config/battery.conf
+# A fresh write after reattachment resolves the ambiguity.
+echo 87 > "$limit"
+wait_for 'on 87' config/battery.conf
+"$ctl" resume 2>after-gap.log
+grep -q 'stage=done' after-gap.log
 # Simulate a successful write via PowerDevil while the PX13 page is closed.
 echo 77 > "$limit"
 wait_for 'on 77' config/battery.conf

@@ -37,21 +37,22 @@ struct Lock {
 
 // Wait outside the controller lock. The watcher needs it to import a pending
 // write. A timeout is a reason to skip restoration, never to guess its author.
-bool flushWrites() {
+enum class Sync { confirmed, gap, timeout };
+Sync flushWrites() {
     int fd=open(syncPath.c_str(),O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
-    if (fd<0) return errno==ENOENT;
+    if (fd<0) return errno==ENOENT ? Sync::gap : Sync::timeout;
     if (flock(fd,LOCK_EX|LOCK_NB)==0) {
         close(fd);
-        return true; // No running observer.
+        return Sync::gap; // No running observer.
     }
     const bool sent=errno==EWOULDBLOCK && write(fd,"?",1)==1;
-    if (close(fd)!=0 || !sent) return false;
+    if (close(fd)!=0 || !sent) return Sync::timeout;
     for (int i=0;i<100;++i) {
         struct stat st{};
-        if (lstat(syncPath.c_str(),&st)==0 && S_ISREG(st.st_mode) && st.st_size==0) return true;
+        if (lstat(syncPath.c_str(),&st)==0 && S_ISREG(st.st_mode) && st.st_size==0) return Sync::confirmed;
         usleep(10000);
     }
-    return false;
+    return Sync::timeout;
 }
 void watch(Device &dev) {
     dev.identify();
@@ -65,6 +66,15 @@ void watch(Device &dev) {
             audit("stage=error reason=%s",e.what());
             return false;
         }
+    },[]{
+        try {
+            Lock lock;
+            Device io;
+            const auto c=io.load();
+            // The profile and verified temporary marker are our last confirmed
+            // target. A fresh watch has no evidence about earlier changes.
+            return !c.enabled || io.threshold()==(io.isFull() ? 100 : c.limit);
+        } catch (...) { return false; }
     });
     observer.run();
 }
@@ -95,11 +105,13 @@ int main(int argc,char **argv) {
         if (cmd=="watch" && argc==2) { watch(dev); return 0; }
         audit("stage=start");
         int observed=-1;
+        auto sync=Sync::gap;
         if (cmd=="resume" && argc==2 && dev.load().enabled) {
             dev.identify();
             for (int i=0;i<40 && !dev.ready();++i) dev.settle();
             observed=dev.threshold();
-            if (!flushWrites()) {
+            sync=flushWrites();
+            if (sync==Sync::timeout) {
                 audit("stage=conflict action=skip-unconfirmed-sync");
                 return 0;
             }
@@ -116,7 +128,7 @@ int main(int argc,char **argv) {
             audit("stage=request mode=%s",argv[2]);
             return 0;
         }
-        if ((cmd=="boot" || cmd=="resume") && argc==2) ctrl.boot(cmd=="resume",observed);
+        if ((cmd=="boot" || cmd=="resume") && argc==2) ctrl.boot(cmd=="resume",observed,sync==Sync::confirmed);
         else if (cmd=="save" && argc==4) ctrl.save(Config::parse(argv[2]),Config::parse(argv[3]));
         else if ((cmd=="full" || cmd=="restore") && argc==3)
             ctrl.temporary(cmd=="full",Config::parse(argv[2]));

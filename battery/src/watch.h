@@ -21,6 +21,8 @@ class Watch {
     bool enabled=false,paused=false;
     Timeline timeline;
     bool (*import)();
+    bool (*aligned)();
+    bool continuous=false;
     int syncFile=-1,syncWatch=-1;
     bool imported=true;
     sd_event_source *importRetry=nullptr;
@@ -153,6 +155,8 @@ class Watch {
             return;
         }
         require(threshold>=0,"Ошибка наблюдения за BAT0");
+        continuous=aligned();
+        if (!continuous) report("op=watch stage=conflict action=watch-gap");
         std::cout<<"BAT0 watch ready"<<std::endl;
         report("op=watch stage=ready");
     }
@@ -160,7 +164,7 @@ class Watch {
         importRetry=sd_event_source_unref(importRetry);
         if (fresh) failures=0;
         imported=import();
-        if (imported) { failures=0; return; }
+        if (imported) { failures=0; continuous=true; return; }
         // Only retry a recorded write on the same watch. No idle polling.
         constexpr uint64_t delays[]={250000,1000000,3000000};
         if (failures>=std::size(delays)) return;
@@ -214,11 +218,15 @@ class Watch {
         if (barrier && !modified && !imported && threshold>=0) adopt(false);
         // Acknowledge only after prior BAT0 events on this same inotify queue.
         // Our descriptor stays open, so truncation does not signal CLOSE_WRITE.
-        if (barrier && imported && threshold>=0 && !detached)
-            require(ftruncate(syncFile,0)==0,"Ошибка подтверждения синхронизации BAT0");
+        if (barrier && imported && threshold>=0 && !detached) {
+            if (!continuous) continuous=aligned();
+            if (continuous)
+                require(ftruncate(syncFile,0)==0,"Ошибка подтверждения синхронизации BAT0");
+            else report("op=watch stage=conflict action=skip-watch-gap");
+        }
     }
 public:
-    explicit Watch(bool (*adopt)()):import(adopt) {}
+    Watch(bool (*adopt)(),bool (*matches)()):import(adopt),aligned(matches) {}
     ~Watch() {
         unsubscribe();
         sd_event_source_unref(importRetry);
