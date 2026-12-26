@@ -102,13 +102,16 @@ template<class Hardware> struct Daemon {
         retry=sd_event_source_unref(retry);
         attempts=0;
     }
-    void lost(const OwnershipLost &e) {
+    void pause(std::string reason) {
         cancel();
         uninhibit();
         clearRetry();
         paused=true;
-        pauseReason=std::string(e.what())+". Автоматика приостановлена до применения настроек или пробы.";
+        pauseReason=std::move(reason);
         report(pauseReason,true);
+    }
+    void lost(const OwnershipLost &e) {
+        pause(std::string(e.what())+". Автоматика приостановлена до применения настроек или пробы.");
     }
     ~Daemon() {
         sd_device_monitor_unref(monitor);
@@ -141,18 +144,14 @@ template<class Hardware> struct Daemon {
         auto &d=*static_cast<Daemon*>(ctx);
         d.retry=sd_event_source_unref(d.retry);
         if (d.sleeping || d.paused) return 0;
-        // Never reuse a previous plan after waiting. Check ownership and
-        // settings again, then refresh samples the current source and profile.
-        auto step=Recovery::release;
+        // Release first. refresh() revalidates the file and power source
+        // even if sleep superseded the delayed recovery.
         try {
             d.control.release(true);
             d.uninhibit();
-            step=Recovery::profile;
-            if (config()!=d.settings)
-                throw OwnershipLost("Сохранённый профиль GPU изменён извне");
             d.refresh();
         } catch (const OwnershipLost &e) { d.lost(e); }
-        catch (const std::exception &e) { d.retryRecovery(e.what(),step); }
+        catch (const std::exception &e) { d.retryRecovery(e.what(),Recovery::release); }
         return 0;
     }
     void retryRecovery(const char *reason,Recovery step) {
@@ -248,13 +247,31 @@ template<class Hardware> struct Daemon {
         } else stop();
         report(plan.status);
     }
+    // Only an explicit, version-checked save can replace the cached profile.
+    // A trial grants no permission to restore a different one afterwards.
+    bool currentProfile() {
+        try {
+            if (config()==settings) return true;
+        } catch (const std::exception &e) {
+            if (!attempts) throw;
+            retryRecovery(e.what(),Recovery::profile);
+            return false;
+        }
+        stop();
+        pause("Сохранённый профиль GPU изменён извне. Автоматика приостановлена. Перечитайте и примените настройки.");
+        return false;
+    }
     void refresh() noexcept {
         if (retry) return;
         if (paused) {
             if (!sleeping) report(pauseReason);
             return;
         }
-        try { sync(); clearRetry(); }
+        try {
+            if (!sleeping && !currentProfile()) return;
+            sync();
+            clearRetry();
+        }
         catch (const OwnershipLost &e) { lost(e); }
         catch (const TransientWrite &e) {
             const bool canRestore=!sleeping && target(settings,last)!=0;
@@ -278,8 +295,9 @@ template<class Hardware> struct Daemon {
             int cap=std::stoi(value);
             require(valid(cap) && cap && value==std::to_string(cap),"Некорректная проба");
             cancel();
-            trial=cap;
             try {
+                if (!currentProfile()) throw std::runtime_error(pauseReason);
+                trial=cap;
                 check(sd_event_add_time_relative(loop,&timer,CLOCK_BOOTTIME,60000000,10000,timeout,this));
                 sync(cmd=="trial");
                 paused=false;

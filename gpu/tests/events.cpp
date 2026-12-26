@@ -362,6 +362,55 @@ int main() {
         check(sd_bus_message_rewind(sig.p,true));
         Daemon<Fake>::sleepEvent(sig.p,&d,nullptr);
     };
+    // A changed file is a configuration conflict even if the device is
+    // ours. Neither a fresh trial nor sleep can authorize the old profile.
+    selected=1;
+    d.refresh();
+    const auto original=d.settings;
+    d.apply("trial","1850");
+    d.dev.fail=d.dev.writes+1;
+    fire(d.timer);
+    atomicFile(configFile,"v2");
+    fire(d.retry);
+    CHECK(d.retry && d.attempts==2 && d.dev.s==stock);
+    atomicFile(configFile,encode(original));
+    fire(d.retry);
+    CHECK(!d.retry && !d.attempts && !d.paused && d.dev.s.high==2000);
+    for (int cap:{0,1300}) for (int path:{0,1,2,3}) {
+        CHECK(d.dev.s.high==2000);
+        d.apply("trial","1850");
+        if (path<2) {
+            d.dev.fail=d.dev.writes+1;
+            fire(d.timer);
+            CHECK(d.retry && d.dev.s==stock);
+        }
+        auto external=original;
+        if (cap) external.mains.caps[1]=cap;
+        else external.mains.enabled=false;
+        atomicFile(configFile,encode(external));
+        if (path==0) fire(d.retry);
+        if (path==1) { sleepSignal(true); sleepSignal(false); }
+        if (path==2) fire(d.timer);
+        if (path==3) {
+            bool refused=false;
+            try { d.apply("trial","1650"); } catch (const std::runtime_error &) {refused=true;}
+            CHECK(refused);
+        }
+        CHECK(d.paused && !d.retry && !d.timer && !d.trial && !d.dev.r && d.inhibitor<0);
+        CHECK(d.dev.s==stock && config()==external);
+        rejectTrial("1650");
+        sleepSignal(true);
+        sleepSignal(false);
+        CHECK(d.paused && d.dev.s==stock && config()==external);
+        CHECK(readText(statusPath).find("изменён извне")!=std::string::npos);
+        d.apply("save",saveRequest(external,external));
+        d.apply("trial","1650");
+        fire(d.timer);
+        CHECK(!d.paused && d.dev.s==(cap ? State{"manual",600,cap} : stock));
+        d.apply("save",saveRequest(original,external));
+    }
+    selected=0;
+    d.refresh();
     for (auto cmd:{"trial","save","event"}) {
         d.dev.s=stock;
         int previous=d.dev.writes;
