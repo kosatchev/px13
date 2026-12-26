@@ -15,9 +15,12 @@ namespace px {
 namespace fs=std::filesystem;
 #ifdef PX13_TEST
 inline const fs::path configFile="test-config";
+inline constexpr char statusPath[]="test-status";
 #else
 inline const fs::path configFile="/etc/px13/gpu.conf";
+inline constexpr char statusPath[]="/run/px13-gpu/status";
 #endif
+inline constexpr char profileConflict[]="Сохранённый профиль GPU изменён извне. Автоматика приостановлена. Перечитайте и примените настройки.";
 inline const fs::path journal="/run/px13-gpu/transaction";
 inline std::string readText(const fs::path &path) {
     std::ifstream f(path);

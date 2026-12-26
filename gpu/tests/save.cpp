@@ -28,7 +28,10 @@ static int request(int argc,char **argv) {
     try {
         auto next=logOnly ? Config{} : checkedSave(argv[4]);
         if (both || logOnly) px13::diagnosticsAt("gpu-logging",px13::loggingMode(arg));
-        if (!logOnly) atomicFile(configFile,encode(next));
+        if (!logOnly) {
+            atomicFile(configFile,encode(next));
+            atomicFile(statusPath,"test");
+        }
     } catch (const std::exception &e) {std::cerr<<e.what(); return 1;}
     return 0;
 }
@@ -41,12 +44,12 @@ int main(int argc,char **argv) {
     require(tmp.isValid() && QDir::setCurrent(tmp.path()),"Test directory");
     const KPluginMetaData meta(QString::fromLocal8Bit(argv[1]));
     QWidget parent;
-    auto open=[&] {
-        auto *m=KPluginFactory::instantiatePlugin<KCModule>(meta,&parent).plugin;
+    auto open=[&](QWidget &host) {
+        auto *m=KPluginFactory::instantiatePlugin<KCModule>(meta,&host).plugin;
         require(m && !m->needsSave(),"Expected clean module");
         return m;
     };
-    auto *module=open();
+    auto *module=open(parent);
     auto *page=module->widget();
     auto *ac=page->findChild<QCheckBox *>("mainsEnabled");
     auto *balanced=page->findChild<QComboBox *>("mainsProfile1");
@@ -69,6 +72,15 @@ int main(int argc,char **argv) {
             trial->text().contains("батареи"),"Background telemetry failed");
     page->hide();
     require(!trial->isEnabled(),"Stale source after hide");
+    auto until=[&](auto condition) {
+        QElapsedTimer clock;
+        clock.start();
+        while (!condition() && clock.elapsed()<3000) {
+            app.processEvents();
+            QThread::msleep(5);
+        }
+        return condition();
+    };
     auto apply=[&](bool reset=false,bool externalLogging=false) {
         require(module->needsSave(),"Expected unsaved changes");
         module->save();
@@ -79,13 +91,7 @@ int main(int argc,char **argv) {
             require(!ac->isEnabled() && balanced->currentData().toInt()==1850,"Reset before completion");
         }
         module->save(); // Already awaiting the first helper.
-        QElapsedTimer clock;
-        clock.start();
-        while (!ac->isEnabled() && clock.elapsed()<3000) {
-            app.processEvents();
-            QThread::msleep(5);
-        }
-        require(ac->isEnabled(),"Request did not finish");
+        require(until([&]{return ac->isEnabled();}),"Request did not finish");
     };
     auto *logging=page->findChild<QCheckBox *>("logging");
     require(logging && !logging->isChecked(),"Logging default");
@@ -120,7 +126,8 @@ int main(int argc,char **argv) {
     require(ac->isEnabled() && readText("requests")=="LLBBB" && !fs::exists("gpu-logging"),"Repeated authorization");
     page->show();
     delete module; // Close with a pending telemetry request.
-    module=open();
+    QWidget reopened;
+    module=open(reopened);
     page=module->widget();
     require(page->findChild<QCheckBox *>("mainsEnabled")->isChecked() &&
             page->findChild<QComboBox *>("mainsProfile1")->currentData().toInt()==1850 &&
@@ -139,5 +146,31 @@ int main(int argc,char **argv) {
             balanced->currentData().toInt()==1800,"Stale editor overwrote battery limits");
     module->load();
     require(!module->needsSave() && page->findChild<QCheckBox *>("batteryEnabled")->isChecked(),"Reload failed");
-    std::cout<<"PASS KCM apply, rejection, readback, duplicate requests and reopen\n";
+    auto *recover=page->findChild<QPushButton *>("recoverProfile");
+    trial=page->findChild<QPushButton *>("trial");
+    require(recover && trial && recover->isHidden(),"Unexpected recovery action");
+    newer.mains.caps[1]=1300;
+    atomicFile(configFile,encode(newer));
+    atomicFile(statusPath,profileConflict);
+    const auto requests=readText("requests");
+    reopened.show();
+    page->show();
+    require(until([&]{return recover->isVisible();}) && !trial->isEnabled(),"Missing conflict");
+    balanced->setCurrentIndex(balanced->findData(1500));
+    require(!recover->isEnabled() && module->needsSave(),"Recovery can discard a draft");
+    balanced->setCurrentIndex(balanced->findData(1850));
+    require(recover->isEnabled() && recover->text()=="Перечитать профиль","Stale view");
+    recover->click();
+    require(!module->needsSave() && readText("requests")==requests &&
+            balanced->currentData().toInt()==1300 && recover->text()=="Применить профиль","Reload wrote settings");
+    atomicFile("deny","1");
+    recover->click();
+    require(until([&]{return recover->isEnabled();}) && note->text().contains("Отказ службы"),"No way to retry");
+    fs::remove("deny");
+    recover->click();
+    recover->click();
+    require(until([&]{return recover->isHidden() && trial->isEnabled();}) &&
+            !module->needsSave() && config()==newer && readText("requests")==requests+"SS","Explicit reapply failed");
+    delete module;
+    std::cout<<"PASS KCM apply, rejection, readback, duplicate requests, reopen and conflict recovery\n";
 }

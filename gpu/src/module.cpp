@@ -40,7 +40,9 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
     } mains,battery;
     QSpinBox *freq;
     QSlider *slider;
-    QPushButton *trial;
+    QPushButton *trial,*recover;
+    bool conflict=false;
+    std::optional<Config> fileProfile;
     QLabel *status,*note,*stats;
     QWidget *panel;
     QTimer ticker;
@@ -53,12 +55,19 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
     struct Sample {
         QString status,stats;
         std::optional<bool> ac;
+        std::optional<Config> fileProfile;
     };
+    void updateRecovery() {
+        recover->setVisible(conflict);
+        recover->setEnabled(conflict && !busy() && !needsSave());
+        recover->setText(fileProfile==saved ? "Применить профиль" : "Перечитать профиль");
+    }
     void dirty() {
         if (updating) return;
         mains.read(draft.mains);
         battery.read(draft.battery);
         updateState(draft!=saved,draft==Config{});
+        updateRecovery();
     }
     void showConfig(Config c) {
         updating=true;
@@ -70,16 +79,21 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
     void source(bool ac) {
         trialAC=ac;
         trial->setText(ac ? "Проба от сети на 60 с" : "Проба от батареи на 60 с");
-        trial->setEnabled(!busy());
+        trial->setEnabled(!busy() && !conflict);
     }
     static Sample sample(Device &device) {
+        Sample result;
+        try {result.status=QString::fromStdString(readText(statusPath));}
+        catch (...) {result.status="Служба PX13 GPU недоступна";}
+        if (result.status==profileConflict) {
+            try {result.fileProfile=config();}
+            catch (...) {} // Allow an explicit reload to display the read error.
+        }
 #ifdef PX13_TEST
         Q_UNUSED(device);
-        return {"test",QThread::isMainThread() ? "main" : "worker",false};
+        result.stats=QThread::isMainThread() ? "main" : "worker";
+        result.ac=false;
 #else
-        Sample result;
-        try {result.status=QString::fromStdString(readText("/run/px13-gpu/status"));}
-        catch (...) {result.status="Служба PX13 GPU недоступна";}
         try {
             bool online=device.online();
             auto p=device.gpu();
@@ -97,8 +111,8 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
             result.stats=QString("%1   ·   %2 / %3 МГц   ·   Загрузка %4%   ·   %5 °C")
                 .arg(online ? "От сети" : "Батарея",current,ceiling,metric(p/"gpu_busy_percent",1),temp);
         } catch (const std::exception &e) {result.stats=QString::fromUtf8(e.what());}
-        return result;
 #endif
+        return result;
     }
     void monitor() {
         if (reading || !ticker.isActive()) return;
@@ -117,6 +131,9 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
                 if (id!=generation) {monitor();return;}
                 status->setText(result.status);
                 stats->setText(result.stats);
+                conflict=result.status==profileConflict;
+                fileProfile=result.fileProfile;
+                updateRecovery();
                 if (result.ac) source(*result.ac);
                 else trial->setEnabled(false);
             },Qt::QueuedConnection);
@@ -137,7 +154,10 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
                     if (decode(readText(configFile))!=pending) {
                         ok=false;
                         error="Записанные параметры отличаются от выбранных. Проверьте настройки.";
-                    } else saved=pending;
+                    } else {
+                        saved=pending;
+                        conflict=false;
+                    }
                 } catch (const std::exception &e) {
                     ok=false;
                     error=QString("Не удалось проверить сохранение gpu.conf. %1").arg(QString::fromUtf8(e.what()));
@@ -208,6 +228,15 @@ public:
         panel=new QWidget;
         auto *layout=new QVBoxLayout(panel);
         layout->setSpacing(12);
+        recover=new QPushButton;
+        recover->setObjectName("recoverProfile");
+        layout->addWidget(recover,0,Qt::AlignHCenter);
+        connect(recover,&QPushButton::clicked,this,[this]{
+            if (busy() || needsSave() || !conflict) return;
+            // Never authorize values that have not been shown to the user.
+            if (fileProfile!=saved) load();
+            else apply(false);
+        });
         const char *names[]={"Энергосбережение","Сбалансированный","Производительность"};
         auto *grid=new QGridLayout;
         grid->setHorizontalSpacing(18);
@@ -312,6 +341,7 @@ public:
         note->clear();
         try {
             saved=config();
+            fileProfile=saved;
         } catch (const std::exception &e) {note->setText(QString::fromUtf8(e.what()));}
         showConfig(saved);
     }

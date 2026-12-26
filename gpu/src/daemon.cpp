@@ -21,10 +21,8 @@ constexpr char login[]="org.freedesktop.login1";
 constexpr char manager[]="org.freedesktop.login1.Manager";
 constexpr char loginPath[]="/org/freedesktop/login1";
 #ifdef PX13_TEST
-constexpr char statusPath[]="test-status";
 constexpr char loggingPath[]="test-logging";
 #else
-constexpr char statusPath[]="/run/px13-gpu/status";
 constexpr char loggingPath[]="/etc/px13/gpu-diagnostics";
 #endif
 struct Message {
@@ -266,7 +264,7 @@ template<class Hardware> struct Daemon {
             return false;
         }
         stop();
-        pause("Сохранённый профиль GPU изменён извне. Автоматика приостановлена. Перечитайте и примените настройки.");
+        pause(profileConflict);
         return false;
     }
     void refresh() noexcept {
