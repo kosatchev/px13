@@ -141,9 +141,21 @@ class Watch {
             report("event=diagnostics-off");
         }
     }
-    void attach() {
+    bool attachThreshold() {
+        // A new watch cannot see writes from before it was registered.
+        // Exclude helpers until stale guards have been removed, so a new
+        // write cannot lose its guard. Keep verified temporary charging.
+        Lock lock;
         threshold=inotify_add_watch(fd,thresholdPath.c_str(),IN_MODIFY|IN_DELETE_SELF|IN_MOVE_SELF);
-        if (threshold<0 && errno==ENOENT) {
+        if (threshold<0 && errno==ENOENT) return false;
+        require(threshold>=0,"Ошибка наблюдения за BAT0");
+        Device device;
+        device.stageSave(0);
+        device.clearPendingFull();
+        return true;
+    }
+    void attach() {
+        if (!attachThreshold()) {
             // As in the original watcher, retry only while the driver attribute is missing.
             check(sd_event_add_time_relative(loop,&retry,CLOCK_MONOTONIC,5000000,100000,
                 [](sd_event_source *,uint64_t,void *ctx) {
@@ -154,7 +166,6 @@ class Watch {
                 },this));
             return;
         }
-        require(threshold>=0,"Ошибка наблюдения за BAT0");
         continuous=aligned();
         if (!continuous) report("op=watch stage=conflict action=watch-gap");
         std::cout<<"BAT0 watch ready"<<std::endl;

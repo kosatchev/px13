@@ -119,6 +119,38 @@ for goal in 90 100; do
     "$ctl" restore 'on 80' "$goal"
     test "$(cat "$limit")" = 80
 done
+# A new inotify queue cannot contain an earlier helper's write. Simulate
+# losing readback with no watcher, then writing the same value after attach.
+for goal in 90 100; do
+    stop_watch
+    if [[ $goal == 90 ]]; then
+        args=(save 'on 90' 'on 80' 80)
+        marker=temporary-full.save
+    else
+        args=(full 'on 80' 80)
+        marker=temporary-full.pending
+    fi
+    "$ctl" "${args[@]}" 2>unconfirmed.log &
+    saving=$!
+    wait_for "$goal" "$limit"
+    echo 0 > BAT0/present
+    if wait "$saving"; then exit 1; fi
+    echo 1 > BAT0/present
+    test -f "$marker"
+    start_watch
+    grep -qx 'on 80' config/battery.conf
+    "$ctl" resume 2>gap.log
+    grep -q 'skip-watch-gap' gap.log
+    test "$(cat "$limit")" = "$goal"
+    # Do not truncate. Two MODIFY events could mask a skipped first write.
+    echo "$goal" 1<>"$limit"
+    wait_for "on $goal" config/battery.conf
+    "$ctl" resume
+    test "$(cat "$limit")" = "$goal"
+    test ! -f "$marker"
+    echo 80 > "$limit"
+    wait_for 'on 80' config/battery.conf
+done
 # Do not overwrite KDE's 85% while its write is waiting in the watcher.
 kill -STOP "$pid"
 echo 85 > "$limit"

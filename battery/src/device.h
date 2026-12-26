@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -26,6 +27,20 @@ inline const fs::path pendingPath=fullPath.string()+".pending";
 inline const fs::path savePath=fullPath.string()+".save";
 inline const std::string syncPath=std::string(lockPath)+".sync";
 inline const fs::path thresholdPath=bat/"charge_control_end_threshold";
+
+struct Lock {
+    int fd;
+    explicit Lock(const char *path=lockPath) : fd(open(path,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600)) {
+        require(fd>=0,"Не удалось открыть блокировку BAT0");
+        if (flock(fd,LOCK_EX)<0) {
+            close(fd);
+            throw std::runtime_error("Не удалось получить блокировку BAT0");
+        }
+    }
+    ~Lock() {close(fd);}
+    Lock(const Lock &)=delete;
+    Lock &operator=(const Lock &)=delete;
+};
 
 inline std::string readLine(const fs::path &path) {
     std::ifstream f(path);

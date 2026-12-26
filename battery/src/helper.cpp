@@ -24,20 +24,6 @@ void audit(const char *format,...) {
 #endif
 }
 
-struct Lock {
-    int fd;
-    explicit Lock(const char *path=lockPath) : fd(open(path,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600)) {
-        require(fd>=0,"Не удалось открыть блокировку BAT0");
-        if (flock(fd,LOCK_EX)<0) {
-            close(fd);
-            throw std::runtime_error("Не удалось получить блокировку BAT0");
-        }
-    }
-    ~Lock() {close(fd);}
-    Lock(const Lock &)=delete;
-    Lock &operator=(const Lock &)=delete;
-};
-
 // Wait outside the controller lock. The watcher needs it to import a pending
 // write. A timeout is a reason to skip restoration, never to guess its author.
 enum class Sync { confirmed, gap, timeout };
