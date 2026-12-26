@@ -11,8 +11,18 @@ std::atomic<int> selected=1;
 enum class Api { current, unknownProperty, invalidArgs, denied, unavailable };
 std::atomic<Api> api=Api::current;
 std::atomic<int> legacyReads=0;
+std::atomic<int> editDuringPowerQuery=-1;
 int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *out,void*,sd_bus_error *error) {
-    if (!strcmp(name,"OnBattery")) return sd_bus_message_append(out,"b",int(battery));
+    if (!strcmp(name,"OnBattery")) {
+        int cap=editDuringPowerQuery.exchange(-1);
+        if (cap>=0) {
+            auto next=config();
+            if (cap) next.mains.caps[1]=cap;
+            else next.mains.enabled=false;
+            atomicFile(configFile,encode(next));
+        }
+        return sd_bus_message_append(out,"b",int(battery));
+    }
     if (!strcmp(name,"ActiveProfile")) {
         const char *profilesList[]={"power-saver","balanced","performance"};
         return sd_bus_message_append(out,"s",profilesList[selected]);
@@ -376,7 +386,7 @@ int main() {
     atomicFile(configFile,encode(original));
     fire(d.retry);
     CHECK(!d.retry && !d.attempts && !d.paused && d.dev.s.high==2000);
-    for (int cap:{0,1300}) for (int path:{0,1,2,3}) {
+    for (bool duringQuery:{false,true}) for (int cap:{0,1300}) for (int path:{0,1,2,3}) {
         CHECK(d.dev.s.high==2000);
         d.apply("trial","1850");
         if (path<2) {
@@ -387,7 +397,9 @@ int main() {
         auto external=original;
         if (cap) external.mains.caps[1]=cap;
         else external.mains.enabled=false;
-        atomicFile(configFile,encode(external));
+        if (duringQuery) editDuringPowerQuery=cap;
+        else atomicFile(configFile,encode(external));
+        const int before=d.dev.writes;
         if (path==0) fire(d.retry);
         if (path==1) { sleepSignal(true); sleepSignal(false); }
         if (path==2) fire(d.timer);
@@ -396,6 +408,8 @@ int main() {
             try { d.apply("trial","1650"); } catch (const std::runtime_error &) {refused=true;}
             CHECK(refused);
         }
+        // Only the three writes releasing a still active trial are allowed.
+        CHECK(editDuringPowerQuery==-1 && d.dev.writes==before+(path<2 ? 0 : 3));
         CHECK(d.paused && !d.retry && !d.timer && !d.trial && !d.dev.r && d.inhibitor<0);
         CHECK(d.dev.s==stock && config()==external);
         rejectTrial("1650");
@@ -409,6 +423,23 @@ int main() {
         CHECK(!d.paused && d.dev.s==(cap ? State{"manual",600,cap} : stock));
         d.apply("save",saveRequest(original,external));
     }
+    // A concurrent edit after the last preflight check must also be
+    // noticed without waiting for another power notification.
+    d.apply("trial","1850");
+    d.dev.onActive=[] { atomicFile(configFile,encode(Config{})); };
+    fire(d.timer);
+    CHECK(d.paused && d.dev.s==stock && !d.dev.r && d.inhibitor<0 && config()==Config{});
+    d.apply("save",saveRequest(original,Config{}));
+    editDuringPowerQuery=1300;
+    bool stale=false;
+    const auto writesAtSave=d.dev.writes;
+    auto other=original;
+    other.mains.caps[1]=1450;
+    try { d.apply("save",saveRequest(other,original)); }
+    catch (const std::runtime_error &) {stale=true;}
+    CHECK(stale && d.paused && d.dev.s==stock && d.dev.writes==writesAtSave+3);
+    CHECK(config().mains.caps[1]==1300);
+    d.apply("save",saveRequest(original,config()));
     selected=0;
     d.refresh();
     for (auto cmd:{"trial","save","event"}) {

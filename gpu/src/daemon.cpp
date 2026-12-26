@@ -237,15 +237,22 @@ template<class Hardware> struct Daemon {
         return {source+" · "+(trial ? "Проба 60 с · " : "")+labels[in.profile]+" · "+
                 (cap ? std::to_string(cap)+" МГц" : "штатное управление"),cap,ac};
     }
-    void sync(std::optional<bool> trialAC=std::nullopt) {
+    bool sync(std::optional<bool> trialAC=std::nullopt,const std::string *request=nullptr) {
         const auto plan=selectProfile(trialAC);
         if (plan.cap) {
             require(clearDpm(bus),"Служба профилей питания уже управляет GPU через amdgpu_dpm");
             inhibit();
+            // Power and inhibitor queries may block. A save is based on
+            // the caller's old file, not the new settings being applied.
+            if (request) checkedSave(*request);
+            else if (!currentProfile()) return false;
             control.set(plan.cap,plan.ac);
             require(dev.load().has_value(),"Источник питания изменился");
         } else stop();
+        // Catch an edit during the transaction before reporting success.
+        if (!request && !sleeping && !currentProfile()) return false;
         report(plan.status);
+        return true;
     }
     // Only an explicit, version-checked save can replace the cached profile.
     // A trial grants no permission to restore a different one afterwards.
@@ -254,7 +261,8 @@ template<class Hardware> struct Daemon {
             if (config()==settings) return true;
         } catch (const std::exception &e) {
             if (!attempts) throw;
-            retryRecovery(e.what(),Recovery::profile);
+            // A late read failure may leave a live transaction or inhibitor.
+            fault(e.what(),Failure::reapply);
             return false;
         }
         stop();
@@ -269,8 +277,7 @@ template<class Hardware> struct Daemon {
         }
         try {
             if (!sleeping && !currentProfile()) return;
-            sync();
-            clearRetry();
+            if (sync()) clearRetry();
         }
         catch (const OwnershipLost &e) { lost(e); }
         catch (const TransientWrite &e) {
@@ -299,7 +306,7 @@ template<class Hardware> struct Daemon {
                 if (!currentProfile()) throw std::runtime_error(pauseReason);
                 trial=cap;
                 check(sd_event_add_time_relative(loop,&timer,CLOCK_BOOTTIME,60000000,10000,timeout,this));
-                sync(cmd=="trial");
+                if (!sync(cmd=="trial")) throw std::runtime_error(pauseReason);
                 paused=false;
                 pauseReason.clear();
             } catch (const OwnershipLost &e) { lost(e); throw; }
@@ -322,7 +329,7 @@ template<class Hardware> struct Daemon {
         cancel();
         settings=next;
         try {
-            sync();
+            sync(std::nullopt,&request);
             checkedSave(request);
             atomicFile(configFile,encode(settings));
             paused=false;

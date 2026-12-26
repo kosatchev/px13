@@ -18,7 +18,14 @@ struct Fake {
         else {CHECK(v.starts_with("s 1 ")); staged=std::stoi(v.substr(4));}
     }
     auto load() {return r;}
-    void save(Record next) {r=next;}
+    void (*onActive)()=nullptr;
+    void save(Record next) {
+        r=next;
+        if (next.phase==active && onActive) {
+            onActive();
+            onActive=nullptr;
+        }
+    }
     void clear() {r.reset();}
     std::string id(){return "card";}
     State state(){return s;}
