@@ -146,6 +146,27 @@ int main(int argc, char **argv) {
         module->save();
         wait();
         CHECK(!module->needsSave() && read("state/profile")=="12,67,100\n12\n");
+        auto *keep=page->findChild<QPushButton *>("keepSteps");
+        CHECK(keep);
+        for (int length:{330,331,1024}) {
+            replaceFile("state/profile",QByteArray(length,'X'));
+            module->load();
+            CHECK(keep->isEnabled() && !keep->isHidden());
+            keep->click();
+            if (length==1024) {
+                // A concurrent replacement even with identical size must be rejected.
+                replaceFile("state/other",QByteArray(length,'Y'));
+                CHECK(QFile::remove("state/profile") && QFile::rename("state/other","state/profile"));
+                module->save();
+                wait();
+                CHECK(module->needsSave() && read("state/profile")==QByteArray(length,'Y'));
+                module->load();
+                keep->click();
+            }
+            module->save();
+            wait();
+            CHECK(!module->needsSave() && read("state/profile").startsWith("12,67,100\n"));
+        }
         auto resetDriver=[] {
             QFile f("led/px13_steps");
             CHECK(f.open(QIODevice::WriteOnly|QIODevice::Truncate) && f.write("factory")==7);

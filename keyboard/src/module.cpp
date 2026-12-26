@@ -1,4 +1,5 @@
 #include "trial.h"
+#include "profile-revision.h"
 #include "JournalPanel.h"
 #include <KCModule>
 #include <KPluginFactory>
@@ -146,6 +147,7 @@ class Q_DECL_HIDDEN KeyboardModule final : public KCModule {
     bool mismatch=false, forceSteps=false;
 #ifdef PX13_SYSTEM
     QString expectedLive,expectedDisk;
+    bool oversize=false;
     QWidget *conflict;
     QLabel *difference;
     QPushButton *restore;
@@ -465,13 +467,18 @@ public:
         QFile profile(file);
         const bool exists=profile.exists();
         const bool readable=profile.open(QIODevice::ReadOnly);
-        const auto raw=readable ? profile.read(331) : QByteArray{};
+        const auto raw=readable ? profile.read(PX13_OVERSIZE) : QByteArray{};
         expectedDisk=!exists ? "-" : readable && profile.error()==QFileDevice::NoError ?
             QString::fromLatin1("x"+raw.toHex()) : QString{};
+        oversize=raw.size()==PX13_OVERSIZE;
+        if (oversize) {
+            char stamp[PX13_STAMP_LENGTH];
+            expectedDisk=px13_profile_stamp(profile.handle(),stamp) ? QString::fromLatin1(stamp) : QString{};
+        }
         const auto lines=raw.split('\n');
         const int chosen=lines.value(1).toInt();
         stored=Presets{};
-        const bool valid=!exists || (lines.size()==3 && lines.last().isEmpty() && profile.atEnd() &&
+        const bool valid=!exists || (!oversize && readable && lines.size()==3 && lines.last().isEmpty() && profile.atEnd() &&
             readSteps(lines.first(),chosen,stored) && stored.selected==chosen);
         saved=valid ? stored : Presets{};
         const auto live=input.open(QIODevice::ReadOnly) ? input.read(320).trimmed() : QByteArray{};
@@ -491,6 +498,8 @@ public:
         };
         difference->setText(QString("Активные уровни — %1. Сохранённые — %2. Выберите список и нажмите «Применить».")
             .arg(describe(saved),valid ? describe(stored) : QString("ошибка чтения")));
+        if (active && oversize)
+            difference->setText("Сохранённый профиль слишком большой и повреждён. Для замены выберите «Оставить активные» или «По умолчанию», затем «Применить».");
         status->setText(active ? "Драйвер PX13 активен. Для изменения шагов Fn KDE запросит права администратора."
             : "Драйвер PX13 не активен. После установки перезагрузитесь с ядром 7.0.0-56-generic. Проверьте модель и версию BIOS.");
 #else
@@ -506,6 +515,12 @@ public:
     void save() override {
         if (draft==saved && !forceSteps) {journal->saveUser(); refresh(); return;}
 #ifdef PX13_SYSTEM
+        if (oversize && (!forceSteps || expectedDisk.isEmpty())) {
+            status->setText(expectedDisk.isEmpty() ? "Не удалось проверить повреждённый профиль. Перечитайте настройки." :
+                "Подтвердите замену повреждённого профиля кнопкой «Оставить активные» или «По умолчанию».");
+            setNeedsSave(true);
+            return;
+        }
         if (!editor->isEnabled()) {
             status->setText("Сейчас применение недоступно. Дождитесь окончания пробы или проверьте драйвер.");
             setNeedsSave(draft!=saved || forceSteps || journal->dirty());
@@ -540,7 +555,7 @@ public:
                 expectedLive=csv;
                 expectedDisk=QString::fromLatin1("x"+(csv+"\n"+QString::number(pending.selected)+"\n").toLatin1().toHex());
                 saved=stored=pending;
-                mismatch=forceSteps=false;
+                oversize=mismatch=forceSteps=false;
                 conflict->hide();
                 finish("Шаги Fn применены и сохранены.");
             } else if (exit==QProcess::NormalExit && rc==7) {

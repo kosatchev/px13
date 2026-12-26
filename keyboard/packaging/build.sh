@@ -49,7 +49,7 @@ install -m 0644 packaging/README.md "$doc/"
 install -m 0644 "$driver"/upstream/GPL-2.0 "$doc/copyright"
 install -m 0644 "$driver"/upstream/GPL-2.0 "$src/driver/upstream/"
 install -m 0644 "$driver"/steps.h "$src/driver/"
-install -m 0644 src/{module.cpp,trial.h,control.c,metadata.json} "$src/src/"
+install -m 0644 src/{module.cpp,trial.h,profile-revision.h,control.c,metadata.json} "$src/src/"
 install -m 0644 tests/{control.sh,test.cpp,package.sh} "$src/tests/"
 install -m 0644 packaging/{control,postinst,postrm,85-px13-keyboard.rules,build.sh,README.md} "$src/packaging/"
 common=../common

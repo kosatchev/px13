@@ -12,6 +12,7 @@
 #include <syslog.h>
 #include <unistd.h>
 #include "steps.h"
+#include "profile-revision.h"
 
 #ifdef MOCK_DEVICE
 #define LED "led/"
@@ -84,12 +85,18 @@ static bool valid(const char *csv, const char *selected)
 static bool unchanged(const char *expected)
 {
 	static const char hex[] = "0123456789abcdef";
-	unsigned char bytes[331];
+	unsigned char bytes[PX13_OVERSIZE];
 	int fd = open(PROFILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
 	if (fd < 0)
 		return errno == ENOENT && !strcmp(expected, "-");
 	struct stat st;
 	bool regular = !fstat(fd, &st) && S_ISREG(st.st_mode);
+	if (regular && st.st_size >= PX13_OVERSIZE) {
+		char stamp[PX13_STAMP_LENGTH];
+		bool same = px13_profile_stamp(fd, stamp) && !strcmp(stamp, expected);
+		close(fd);
+		return same;
+	}
 	ssize_t n = regular ? read(fd, bytes, sizeof(bytes)) : -1;
 	close(fd);
 	if (n < 0 || n >= (ssize_t)sizeof(bytes) || n != st.st_size ||
