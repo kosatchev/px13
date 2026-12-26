@@ -205,6 +205,40 @@ int main() {
     check(sd_event_source_set_time(d.timer,1));
     check(sd_event_run(d.loop,1000000));
     CHECK(!d.timer && d.dev.s.high==2000);
+    // Fail once in each reset/apply write at the end of a trial. No
+    // external AC or profile notification should be needed to recover.
+    for (int position=1;position<=6;++position) {
+        d.apply("trial","1850");
+        d.dev.fail=d.dev.writes+position;
+        fire(d.timer);
+        CHECK(d.dev.s==stock && d.retry && !d.timer && d.inhibitor<0);
+        fire(d.retry);
+        CHECK(!d.retry && !d.attempts && d.dev.s.high==2000 && d.dev.r && !d.paused);
+    }
+    for (int scenario:{0,1,2,3}) {
+        d.apply("trial","1850");
+        d.dev.fail=d.dev.writes+1;
+        fire(d.timer);
+        int before=d.dev.writes;
+        if (scenario==0) selected=0;
+        if (scenario==1) {d.dev.ac=false; battery=true;}
+        if (scenario==2) d.dev.s={"manual",600,1700};
+        if (scenario==3) {
+            for (int n=1;n<=3;++n) {
+                CHECK(d.attempts==unsigned(n));
+                d.dev.fail=d.dev.writes+1;
+                fire(d.retry);
+            }
+            CHECK(!d.retry && d.paused && d.dev.s==stock && d.inhibitor<0);
+        } else fire(d.retry);
+        if (scenario==0) CHECK(d.dev.s.high==1500);
+        if (scenario==1) CHECK(d.dev.s==stock && d.dev.writes==before);
+        if (scenario==2) CHECK(d.paused && d.dev.writes==before && d.dev.s.high==1700);
+        if (scenario==2) d.dev.s=stock;
+        selected=1; d.dev.ac=true; battery=false;
+        d.apply("save",saveRequest(d.settings,d.settings));
+        CHECK(!d.paused && d.dev.s.high==2000);
+    }
     selected=0;
     auto profileSignal=[&](const char *name) {
         Message sig;

@@ -3,6 +3,7 @@
 #include "control.h"
 #include "../../common/Power.h"
 #include <charconv>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <regex>
@@ -140,7 +141,11 @@ struct Device {
         int fd=open((gpu()/file).c_str(),O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
         require(fd>=0,"Драйвер не разрешил изменение параметра");
         ssize_t n=write(fd,text.data(),text.size());
-        require(close(fd)==0 && n==ssize_t(text.size()),"Ошибка записи AMDGPU");
+        const int error=n<0 ? errno : 0;
+        const bool closed=close(fd)==0;
+        if (error==EINTR || error==EAGAIN || error==EBUSY || error==EIO || error==ETIMEDOUT)
+            throw TransientWrite("Временная ошибка записи AMDGPU");
+        require(closed && n==ssize_t(text.size()),"Ошибка записи AMDGPU");
     }
     void mode(std::string s) {put("power_dpm_force_performance_level",s);}
     void od(std::string s) {put("pp_od_clk_voltage",s);}

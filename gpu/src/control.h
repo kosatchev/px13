@@ -50,6 +50,7 @@ struct State {
 inline const State stock{"auto",600,2900};
 enum Phase { starting, editing, active, resetting, automatic };
 struct OwnershipLost : std::runtime_error { using std::runtime_error::runtime_error; };
+struct TransientWrite : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Record {
     std::string id;
     int limit;

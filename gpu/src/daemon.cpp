@@ -136,7 +136,7 @@ template<class Hardware> struct Daemon {
         clearRetry();
         uninhibit();
     }
-    void retryRelease(const char *reason) {
+    void retryRecovery(const char *reason,bool released=false) {
         constexpr unsigned delays[]={1,3,10};
         if (retry || sleeping) {
             report(std::string("Ошибка возврата GPU: ")+reason,true);
@@ -150,22 +150,33 @@ template<class Hardware> struct Daemon {
                         d.retry=sd_event_source_unref(d.retry);
                         if (d.sleeping) return 0;
                         try {
-                            d.stop();
+                            // Keep one budget across both release and reapply.
+                            d.control.release(true);
+                            d.uninhibit();
+                            if (config()!=d.settings)
+                                throw OwnershipLost("Сохранённый профиль GPU изменён извне");
                             d.refresh();
                         } catch (const OwnershipLost &e) { d.lost(e); }
-                        catch (const std::exception &e) { d.retryRelease(e.what()); }
+                        catch (const std::exception &e) { d.retryRecovery(e.what()); }
                         return 0;
                     },this)>=0) {
                 report(std::string("Ошибка возврата GPU: ")+reason+". Повтор через "+std::to_string(delay)+" с",true);
                 return;
             }
         }
-        lost(OwnershipLost(std::string("Не удалось снять лимит GPU. Проверьте режим AMDGPU. Причина: ")+reason));
+        lost(OwnershipLost(std::string(released ? "Не удалось восстановить профиль GPU. " :
+                                      "Не удалось снять лимит GPU. Проверьте режим AMDGPU. ")+reason));
     }
-    void fault(const char *text,bool error=true) noexcept {
-        try { stop(); report(text,error); }
+    void fault(const char *text,bool error=true,bool reapply=false) noexcept {
+        cancel();
+        try {
+            control.release(true);
+            uninhibit();
+            if (reapply) retryRecovery(text,true);
+            else { clearRetry(); report(text,error); }
+        }
         catch (const OwnershipLost &e) { lost(e); }
-        catch (const std::exception &e) { retryRelease(e.what()); }
+        catch (const std::exception &e) { retryRecovery(e.what()); }
     }
     void inhibit() {
         if (inhibitor>=0) return;
@@ -236,8 +247,9 @@ template<class Hardware> struct Daemon {
             if (!sleeping) report(pauseReason);
             return;
         }
-        try { sync(); }
+        try { sync(); clearRetry(); }
         catch (const OwnershipLost &e) { lost(e); }
+        catch (const TransientWrite &e) { fault(e.what(),true,!sleeping && target(settings,last)!=0); }
         catch (const std::exception &e) { fault(e.what()); }
     }
     static int timeout(sd_event_source *,uint64_t,void *ctx) {

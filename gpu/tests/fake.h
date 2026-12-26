@@ -6,8 +6,8 @@ struct Fake {
     void change() {
         writes++;
         if (unplug==writes) ac=!ac;
-        if (failures>0) {--failures; throw std::runtime_error("сбой сброса");}
-        if (fail==writes) throw std::runtime_error("сбой");
+        if (failures>0) {--failures; throw TransientWrite("сбой сброса");}
+        if (fail==writes) throw TransientWrite("сбой");
     }
     void mode(std::string m) {change();s.mode=m;}
     void od(std::string v) {
