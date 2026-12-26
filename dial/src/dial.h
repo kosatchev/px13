@@ -4,6 +4,7 @@
 #include <QMap>
 #include <array>
 #include <algorithm>
+#include <optional>
 
 namespace Menu {
 enum class Item : unsigned char { Volume, Brightness, Tracks, Custom, Vertical, Horizontal, Windows, Desktops, First, Second, Back, Count };
@@ -160,12 +161,13 @@ public:
     Event sample(int x, int y, bool down, qint64 ms);
     bool active() const { return on; }
     bool awaitingSwipe(qint64 ms) const { return phase==Corner && s.swipeToActivate && !toggleReady(ms); }
-    qint64 nextTick(qint64 ms,qint64 deadline) const {
-        if (s.light && canHold() && start+cornerDelay()>ms)
-            return qMin(deadline,start+cornerDelay());
-        if (phase==Up && on && s.idleSec)
-            return qMin(deadline,last+s.idleSec*1000);
-        return deadline;
+    std::optional<qint64> idleDeadline() const {
+        if (phase==Up && on && s.idleSec) return last+s.idleSec*1000;
+        return {};
+    }
+    std::optional<qint64> lightDeadline(qint64 ms) const {
+        if (s.light && canHold() && start+cornerDelay()>ms) return start+cornerDelay();
+        return {};
     }
     bool indicator(qint64 ms) const {
         if (!s.light || (phase==Outside && s.exitArea==ExitArea::Outside)) return false;

@@ -22,15 +22,32 @@ class Capture {
     bool grabbed=false, discarding=false, down=false;
     int lastX=0,lastY=0;
     qint64 lastFrame=0;
+    // Both poll and tick must use the same set of serviceable deadlines.
+    // Discarded contacts keep the grab until lift or a lost-frame timeout.
+    struct Timers {
+        std::optional<qint64> menu,release,idle,light;
+    };
+    Timers timers(qint64 ms) const {
+        Timers t;
+        if (menu.visible()) t.menu=menuDeadline;
+        if (!down && !discarding) {
+            if (grabbed) t.idle=dial.idleDeadline();
+        } else {
+            if (grabbed || !discarding) t.release=lastFrame+10000;
+            if (!discarding) t.light=dial.lightDeadline(ms);
+        }
+        return t;
+    }
 public:
     Capture(Sink &io, Settings s,bool (*send)(Event)=nullptr):
         sink(io),output(io),settings(s),dial(s),relay(send) {}
     bool active() const { return grabbed; }
     int waitMs(qint64 ms,qint64 checked) const {
         auto deadline=checked+((grabbed || down) ? 500 : 30000);
-        if (menu.visible()) deadline=qMin(deadline,menuDeadline);
-        if (down && !(discarding && !grabbed)) deadline=qMin(deadline,lastFrame+10000);
-        return int(qMax<qint64>(0,dial.nextTick(ms,deadline)-ms));
+        const auto t=timers(ms);
+        for (auto at:{t.menu,t.release,t.idle,t.light})
+            if (at) deadline=qMin(deadline,*at);
+        return int(qMax<qint64>(0,deadline-ms));
     }
     bool stop() {
         bool ok=true;
@@ -57,14 +74,14 @@ public:
         return stop();
     }
     bool tick(qint64 ms) {
-        if (!expireMenu(ms)) return false;
-        if (down) {
-            if (discarding && !grabbed) return true;
-            if (ms-lastFrame<10000) return discarding || output.send({},dial.indicator(ms));
+        const auto t=timers(ms);
+        if (t.menu && !expireMenu(ms)) return false;
+        if (t.release && ms>=*t.release) {
             discarding=true;
             return stop();
         }
-        if (grabbed && dial.sample(0,0,false,ms).gesture==Gesture::Timeout) return stop();
+        if (t.idle && ms>=*t.idle) return stop();
+        if (down && !discarding) return output.send({},dial.indicator(ms));
         return true;
     }
     bool frame(int x,int y,bool touching,bool extra,qint64 ms) {

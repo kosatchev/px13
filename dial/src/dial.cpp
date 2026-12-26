@@ -233,7 +233,7 @@ static bool isCorner(int x,int y) {
 
 Event Dial::sample(int x, int y, bool down, qint64 ms)
 {
-    if (phase == Up && on && s.idleSec && ms-last >= s.idleSec*1000) {
+    if (auto idle=idleDeadline(); idle && ms>=*idle) {
         on = false;
         if (!down) return {Gesture::Timeout};
     }

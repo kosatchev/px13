@@ -22,6 +22,38 @@ static void activate(Capture<Device> &c,qint64 ms=0) {
 int main() {
     Settings s;
     {
+        Device dev;
+        Capture pad(dev,s);
+        activate(pad);
+        CHECK(pad.frame(s.x,s.y,true,false,1200));
+        // A button is still pressed in the finger-up frame, then input stops.
+        CHECK(pad.frame(0,0,false,true,1300) && pad.active());
+        CHECK(pad.waitMs(11299,11299)==1);
+        CHECK(pad.tick(11300) && !pad.active() && dev.keys.empty());
+    }
+    for (bool lift:{true,false}) {
+        Device dev;
+        Capture pad(dev,s);
+        activate(pad);
+        const int idle=1000+s.idleSec*1000;
+        // The first frame already contains two fingers. The idle deadline
+        // passes before lift, while the compositor must not receive the touch.
+        CHECK(pad.frame(s.x,s.y,true,true,idle-50));
+        CHECK(pad.tick(idle) && pad.active());
+        CHECK(pad.waitMs(idle,idle)==500);
+        CHECK(pad.waitMs(idle+200,idle)==300);
+        if (lift) {
+            CHECK(pad.frame(0,0,false,false,idle+300));
+        } else {
+            CHECK(pad.waitMs(idle+9949,idle+9949)==1);
+            CHECK(pad.tick(idle+9950));
+            CHECK(pad.waitMs(idle+9950,idle+9950)>0);
+            CHECK(pad.frame(0,0,false,false,idle+9951));
+        }
+        CHECK(!pad.active() && dev.keys.empty() && dev.grabs.size()==2);
+        CHECK(pad.waitMs(idle+10000,idle+10000)==30000);
+    }
+    {
         Settings cfg;
         cfg.perApp=cfg.menu=true;
         cfg.layout.order={Menu::Item::Volume,Menu::Item::Windows,Menu::Item::Vertical,Menu::Item::Brightness};
