@@ -207,6 +207,11 @@ int main(int argc, char **argv)
     d.cancelTouch();
     CHECK(d.sample(s.x,s.y,false,3700).gesture==Gesture::None);
     CHECK(d.sample(0,0,false,33700).gesture==Gesture::Timeout && !d.active());
+    d.sample(3800,100,true,34000);
+    CHECK(d.sample(3800,100,false,35000).gesture==Gesture::Enabled);
+    CHECK(d.sample(3800,100,true,65000).gesture==Gesture::Timeout);
+    CHECK(!d.indicator(66000) && !d.active());
+    CHECK(d.sample(3800,100,false,66000).gesture==Gesture::None && !d.active());
     Settings outside;
     outside.exitArea=ExitArea::Outside;
     Dial lit(outside);

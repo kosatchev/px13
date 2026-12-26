@@ -92,13 +92,16 @@ public:
         down=touching;
         lastFrame=ms;
         if (extra) discarding=true;
+        auto event=discarding ? Event{} : dial.sample(x,y,touching,ms);
+        // A queued first frame can reach the idle deadline before tick().
+        // This contact still started under our grab.
+        if (touching && event.gesture==Gesture::Timeout) discarding=true;
         if (discarding) {
             // Extinguish the ring immediately, but keep the grab until lift.
             if (touching || extra) return output.stop();
             discarding=false;
             return stop();
         }
-        auto event=dial.sample(x,y,touching,ms);
         if (event.gesture==Gesture::Enabled) {
             if (!sink.grab(true)) return false;
             grabbed=true;

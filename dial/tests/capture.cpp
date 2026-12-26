@@ -21,6 +21,31 @@ static void activate(Capture<Device> &c,qint64 ms=0) {
 }
 int main() {
     Settings s;
+    for (bool timerFirst:{false,true}) for (int offset:{-1,0,1,7}) {
+        if (timerFirst && offset<0) continue;
+        Device dev;
+        Capture pad(dev,s);
+        activate(pad);
+        const auto due=1000+s.idleSec*1000;
+        const auto at=due+offset;
+        if (timerFirst) CHECK(pad.tick(due));
+        const auto grabs=dev.grabs.size();
+        // A single stroke starting outside the corner cannot become a
+        // new hold when the idle timeout and the first frame race.
+        for (int i=0;i<=6;++i) {
+            CHECK(pad.frame(3640+30*i,230-5*i,true,false,at+10*i));
+            CHECK(pad.tick(at+10*i));
+        }
+        CHECK(pad.tick(at+1300) && dev.grabs.size()==grabs);
+        CHECK(pad.waitMs(at+1300,at+1300)>0 && dev.keys.empty());
+        CHECK(pad.frame(0,0,false,false,at+1320));
+        CHECK(pad.active()==(offset<0));
+        if (offset>=0) {
+            CHECK((dev.grabs==std::vector<bool>{true,false}));
+            CHECK(dev.lights.size()==4 && dev.lights.back()[3]==0);
+            activate(pad,at+1400);
+        }
+    }
     {
         Device dev;
         Capture pad(dev,s);

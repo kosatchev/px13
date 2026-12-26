@@ -235,7 +235,8 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
 {
     if (auto idle=idleDeadline(); idle && ms>=*idle) {
         on = false;
-        if (!down) return {Gesture::Timeout};
+        phase = down ? Ignore : Up;
+        return {Gesture::Timeout};
     }
     inCorner = isCorner(x,y);
     if (!on && phase!=Corner && (phase!=Up || !down || !inCorner)) {
