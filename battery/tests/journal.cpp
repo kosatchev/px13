@@ -29,6 +29,23 @@ int main(int argc,char **argv) {
     auto *one=a.findChild<QCheckBox *>("logging");
     auto *two=g.findChild<QCheckBox *>("logging");
     CHECK(one && two && !one->isChecked() && !two->isChecked());
+    int updates=0;
+    g.changed=[&]{++updates;};
+    for (bool on:{true,false}) {
+        g.freeze(true);
+        diagnosticsAt("gpu-diagnostics",on);
+        app.processEvents();
+        CHECK(two->isChecked()!=on && !g.dirty());
+        g.freeze(false);
+        CHECK(two->isChecked()==on && !g.dirty());
+        app.processEvents();
+    }
+    CHECK(updates==2);
+    two->click();
+    g.freeze(true);
+    g.freeze(false);
+    CHECK(g.dirty() && two->isChecked() && !enabledAt("gpu-diagnostics"));
+    g.load();
     CHECK(a.findChild<QPushButton *>("openJournal")->isEnabled());
     CHECK(g.findChild<QPushButton *>("exportJournal")->isEnabled());
     one->click();

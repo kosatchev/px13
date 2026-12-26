@@ -103,12 +103,23 @@ class Q_DECL_HIDDEN JournalPanel final : public QWidget {
         QTimer::singleShot(10000,p,[p]{if (p->state()!=QProcess::NotRunning) p->kill();});
         p->start("/usr/bin/journalctl",journalArgs(id));
     }
+    void syncMarker() {
+        if (dirty()) return;
+        const bool previous=saved;
+        load();
+        if (previous!=saved && changed) changed();
+    }
 public:
     std::function<void()> changed;
     bool dirty() const { return saved!=enabled->isChecked(); }
     bool requested() const { return enabled->isChecked(); }
     QString mode() const { return requested() ? "on" : "off"; }
-    void freeze(bool busy) { enabled->setEnabled(!busy); }
+    void freeze(bool busy) {
+        enabled->setEnabled(!busy);
+        // A directory notification delivered during authorization or a
+        // trial need not be repeated. Keep any local logging draft intact.
+        if (!busy) syncMarker();
+    }
     void load() {
         saved=enabledAt(marker.toStdString());
         enabled->setChecked(saved);
@@ -176,10 +187,7 @@ public:
         notice->hide();
         layout->addWidget(notice);
         connect(&changes,&QFileSystemWatcher::directoryChanged,this,[this] {
-            if (!enabled->isEnabled() || dirty()) return;
-            bool previous=saved;
-            load();
-            if (previous!=saved && changed) changed();
+            if (enabled->isEnabled()) syncMarker();
         });
         connect(enabled,&QCheckBox::clicked,this,[this]{notice->hide(); if (changed) changed();});
         connect(view,&QPushButton::clicked,this,[this]{fetch(false);});

@@ -69,9 +69,10 @@ int main(int argc,char **argv) {
             trial->text().contains("батареи"),"Background telemetry failed");
     page->hide();
     require(!trial->isEnabled(),"Stale source after hide");
-    auto apply=[&](bool reset=false) {
+    auto apply=[&](bool reset=false,bool externalLogging=false) {
         require(module->needsSave(),"Expected unsaved changes");
         module->save();
+        if (externalLogging) px13::diagnosticsAt("gpu-logging",true);
         if (reset) {
             module->load();
             module->defaults();
@@ -132,7 +133,8 @@ int main(int argc,char **argv) {
     newer.battery.caps[1]=1300;
     atomicFile(configFile,encode(newer));
     balanced->setCurrentIndex(balanced->findData(1800));
-    apply();
+    apply(false,true);
+    require(page->findChild<QCheckBox *>("logging")->isChecked(),"Missed external logging change");
     require(module->needsSave() && config()==newer && note->text().contains("изменились") &&
             balanced->currentData().toInt()==1800,"Stale editor overwrote battery limits");
     module->load();

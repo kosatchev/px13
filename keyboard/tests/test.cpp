@@ -210,6 +210,20 @@ int main(int argc, char **argv) {
         trial->click();
         wait();
         CHECK(read("led/brightness")=="85" && box->value()==12 && !module->needsSave());
+        // The user edited the brightness, a second editor enabled logging
+        // during the trial. Only the logging control should be reloaded.
+        CHECK(!QFile::exists(marker) && !logging->isChecked());
+        box->setValue(10);
+        trial->click();
+        CHECK(!logging->isEnabled());
+        replaceFile("state/profile.logging","");
+        wait();
+        CHECK(logging->isChecked() && box->value()==10 && module->needsSave());
+        box->setValue(12);
+        CHECK(!module->needsSave());
+        logging->click();
+        module->save();
+        CHECK(!QFile::exists(marker) && !module->needsSave());
         module->defaults();
         CHECK(!custom->isChecked() && !add->isEnabled());
         resetDriver();
