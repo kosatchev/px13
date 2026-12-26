@@ -31,6 +31,7 @@ class Output {
     }
 public:
     explicit Output(Sink &s):sink(s) {}
+    bool illuminated() const { return lit; }
     bool send(Event e,bool illuminate) {
         if (illuminate!=lit) {
             if (illuminate) lit=true; // Attempt cleanup even after a partial "on" sequence.

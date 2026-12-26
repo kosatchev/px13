@@ -165,8 +165,10 @@ public:
         if (phase==Up && on && s.idleSec) return last+s.idleSec*1000;
         return {};
     }
-    std::optional<qint64> lightDeadline(qint64 ms) const {
-        if (s.light && canHold() && start+cornerDelay()>ms) return start+cornerDelay();
+    std::optional<qint64> lightDeadline(bool illuminated) const {
+        // A hold previews the opposite state until lift. Keep an overdue
+        // deadline until the indicator actually changes, then disarm it.
+        if (s.light && canHold() && illuminated==on) return start+cornerDelay();
         return {};
     }
     bool indicator(qint64 ms) const {

@@ -150,7 +150,11 @@ int main() {
         CHECK(hold.frame(3800,100,true,false,0));
         CHECK(hold.tick(999) && preview.lights.empty());
         CHECK(hold.waitMs(999,900)==1);
+        // The clock may cross the deadline between tick() and poll().
+        CHECK(hold.waitMs(1000,999)==0);
         CHECK(hold.tick(1000) && preview.lights.size()==2);
+        CHECK(hold.waitMs(1000,999)==499 && hold.waitMs(1001,999)==498);
+        CHECK(hold.tick(1001) && preview.lights.size()==2);
         CHECK(!hold.active() && preview.grabs.empty());
         CHECK(hold.frame(3799,101,true,false,1100) && preview.lights.size()==2);
         CHECK(hold.frame(0,0,false,false,1150) && hold.active());
@@ -168,7 +172,8 @@ int main() {
         auto dark=s;
         dark.light=false;
         CHECK(hold.configure(dark));
-        CHECK(hold.frame(3800,100,true,false,6000) && hold.tick(7000));
+        CHECK(hold.frame(3800,100,true,false,6000));
+        CHECK(hold.waitMs(7000,6999)==499 && hold.tick(7000));
         CHECK(hold.frame(0,0,false,false,7010) && hold.active());
         CHECK(hold.stop() && preview.lights.size()==12);
     }
@@ -180,7 +185,9 @@ int main() {
         activate(hold);
         CHECK(hold.frame(3800,100,true,false,1200));
         CHECK(hold.tick(1849) && device.lights.size()==2);
-        CHECK(hold.tick(1850) && device.lights.size()==4);
+        CHECK(hold.waitMs(1851,1849)==0);
+        CHECK(hold.tick(1851) && device.lights.size()==4);
+        CHECK(hold.waitMs(1851,1849)==498);
         CHECK(device.lights.back()[3]==0 && hold.active() && device.grabs.size()==1);
         CHECK(hold.tick(1900) && device.lights.size()==4);
         // Sliding away cancels the toggle and restores the active light.
@@ -189,8 +196,19 @@ int main() {
         CHECK(hold.frame(0,0,false,false,1950) && hold.active());
         CHECK(hold.frame(3800,100,true,false,2000));
         CHECK(hold.frame(3800,100,true,false,2650) && device.lights.size()==8);
+        CHECK(hold.waitMs(2650,2650)==500);
         CHECK(hold.frame(0,0,false,false,2750) && !hold.active());
         CHECK(device.grabs.size()==2 && device.lights.size()==8 && device.keys.empty());
+    }
+    {
+        Device dev;
+        Capture pad(dev,s);
+        CHECK(pad.frame(3800,100,true,false,0) && pad.tick(999));
+        CHECK(pad.waitMs(1000,999)==0);
+        // A queued cancellation is consumed before the delayed tick.
+        CHECK(pad.frame(3800,100,true,true,1000));
+        CHECK(pad.tick(1000) && dev.lights.empty() && pad.waitMs(1000,999)==499);
+        CHECK(pad.frame(0,0,false,false,1010) && !pad.active());
     }
     {
         auto cfg=s;

@@ -27,14 +27,14 @@ class Capture {
     struct Timers {
         std::optional<qint64> menu,release,idle,light;
     };
-    Timers timers(qint64 ms) const {
+    Timers timers() const {
         Timers t;
         if (menu.visible()) t.menu=menuDeadline;
         if (!down && !discarding) {
             if (grabbed) t.idle=dial.idleDeadline();
         } else {
             if (grabbed || !discarding) t.release=lastFrame+10000;
-            if (!discarding) t.light=dial.lightDeadline(ms);
+            if (!discarding) t.light=dial.lightDeadline(output.illuminated());
         }
         return t;
     }
@@ -44,7 +44,7 @@ public:
     bool active() const { return grabbed; }
     int waitMs(qint64 ms,qint64 checked) const {
         auto deadline=checked+((grabbed || down) ? 500 : 30000);
-        const auto t=timers(ms);
+        const auto t=timers();
         for (auto at:{t.menu,t.release,t.idle,t.light})
             if (at) deadline=qMin(deadline,*at);
         return int(qMax<qint64>(0,deadline-ms));
@@ -74,7 +74,7 @@ public:
         return stop();
     }
     bool tick(qint64 ms) {
-        const auto t=timers(ms);
+        const auto t=timers();
         if (t.menu && !expireMenu(ms)) return false;
         if (t.release && ms>=*t.release) {
             discarding=true;
