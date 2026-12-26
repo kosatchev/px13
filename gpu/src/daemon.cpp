@@ -252,10 +252,6 @@ template<class Hardware> struct Daemon {
         if (cmd=="logging") {
             px13::diagnosticsAt(loggingPath,px13::loggingMode(value));
             std::cerr<<"event=logging-"<<value<<'\n';
-        } else if (cmd=="save-log-on" || cmd=="save-log-off") {
-            const bool on=cmd=="save-log-on";
-            px13::saveWithLogging(loggingPath,on,[&]{apply("save",value);});
-            std::cerr<<"event=logging-"<<(on?"on":"off")<<'\n';
         } else if (cmd=="trial" || cmd=="trial-battery") {
             int cap=std::stoi(value);
             require(valid(cap) && cap && value==std::to_string(cap),"Некорректная проба");
@@ -269,26 +265,37 @@ template<class Hardware> struct Daemon {
             } catch (const OwnershipLost &e) { lost(e); throw; }
             catch (...) { cancel(); if (paused) stop(); else refresh(); throw; }
         } else {
-            require(cmd=="save","Неизвестное действие");
-            auto next=decode(value);
-            auto before=settings;
-            cancel();
-            settings=next;
-            try {
-                sync();
-                atomicFile(configFile,encode(settings));
-                paused=false;
-                pauseReason.clear();
-                if (px13::enabledAt(loggingPath)) std::cerr<<"event=profile-saved "<<encode(settings);
-            } catch (const OwnershipLost &e) {
-                settings=before;
-                lost(e);
-                throw;
-            } catch (...) {
-                settings=before;
-                if (paused) stop(); else refresh();
-                throw;
+            require(cmd=="save" || cmd=="save-log-on" || cmd=="save-log-off","Неизвестное действие");
+            // Compare before canceling a trial, touching the log marker or writing GPU state.
+            auto next=checkedSave(value);
+            auto save=[&]{ saveSettings(next,value); };
+            if (cmd=="save") save();
+            else {
+                const bool on=cmd=="save-log-on";
+                px13::saveWithLogging(loggingPath,on,save);
+                std::cerr<<"event=logging-"<<(on?"on":"off")<<'\n';
             }
+        }
+    }
+    void saveSettings(const Config &next,const std::string &request) {
+        auto before=settings;
+        cancel();
+        settings=next;
+        try {
+            sync();
+            checkedSave(request);
+            atomicFile(configFile,encode(settings));
+            paused=false;
+            pauseReason.clear();
+            if (px13::enabledAt(loggingPath)) std::cerr<<"event=profile-saved "<<encode(settings);
+        } catch (const OwnershipLost &e) {
+            settings=before;
+            lost(e);
+            throw;
+        } catch (...) {
+            settings=before;
+            if (paused) stop(); else refresh();
+            throw;
         }
     }
     static int request(sd_bus_message *msg,void *ctx,sd_bus_error *error) {
@@ -301,7 +308,7 @@ template<class Hardware> struct Daemon {
         }
         if (uid!=0) return -EACCES;
         const char *cmd,*value;
-        if (sd_bus_message_read(msg,"ss",&cmd,&value)<=0 || strlen(value)>64) return -EINVAL;
+        if (sd_bus_message_read(msg,"ss",&cmd,&value)<=0 || strlen(value)>128) return -EINVAL;
         try { d.apply(cmd,value); }
         catch (const std::exception &e) {
             std::cerr<<"Запрос GPU отклонён: "<<e.what()<<'\n';

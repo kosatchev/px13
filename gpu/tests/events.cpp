@@ -139,7 +139,7 @@ int main() {
         if (scenario>=2) CHECK(d.paused && !d.dev.r && count==d.dev.writes);
         CHECK(!d.retry && d.inhibitor<0);
         if (scenario==2) d.dev.s=stock;
-        d.apply("save",encode(Config{}));
+        d.apply("save",saveRequest(Config{},d.settings));
         CHECK(d.dev.s==stock && !d.dev.r);
         fs::remove(configFile);
     }
@@ -161,7 +161,7 @@ int main() {
     CHECK(!legacyReads);
     auto rejectSave=[&] {
         bool rejected=false;
-        try {d.apply("save-log-on","v2 1 1500 2000 0 0 0 0 0 0 0");}
+        try {d.apply("save-log-on",saveRequest(decode("v2 1 1500 2000 0 0 0 0 0 0 0"),d.settings));}
         catch (const std::runtime_error &) {rejected=true;}
         CHECK(!px13::enabledAt(loggingPath) && rejected && d.settings==Config{} && !fs::exists(configFile) && d.dev.s==stock);
     };
@@ -176,12 +176,30 @@ int main() {
     conflict=true;
     rejectSave();
     conflict=false;
-    d.apply("save-log-on","v2 1 1500 2000 0 0 0 0 0 0 0");
+    d.apply("save-log-on",saveRequest(decode("v2 1 1500 2000 0 0 0 0 0 0 0"),d.settings));
     CHECK(px13::enabledAt(loggingPath));
     d.apply("logging","off");
     CHECK(legacyReads==4 && config().mains.enabled && !config().battery.enabled);
     api=Api::current;
     CHECK(d.dev.s.high==2000 && config()==d.settings);
+    {
+        const auto initial=d.settings;
+        auto newer=initial,stale=initial;
+        newer.battery.enabled=true;
+        newer.battery.caps[1]=1300;
+        stale.mains.caps[1]=1800;
+        d.apply("save",saveRequest(newer,initial));
+        d.apply("trial","1850");
+        const auto writesBefore=d.dev.writes;
+        for (auto payload:{saveRequest(stale,initial),encode(stale)}) {
+            bool refused=false;
+            try { d.apply("save-log-on",payload); }
+            catch (const std::runtime_error &) {refused=true;}
+            CHECK(refused && !px13::enabledAt(loggingPath) && d.timer && d.trial==1850);
+            CHECK(d.dev.writes==writesBefore && config()==newer && d.settings==newer);
+        }
+        d.apply("save",saveRequest(initial,newer));
+    }
     d.apply("trial","1850");
     CHECK(d.dev.s.high==1850 && d.timer);
     check(sd_event_source_set_time(d.timer,1));
@@ -243,7 +261,7 @@ int main() {
         battery=false;
         d.refresh();
         CHECK(d.dev.writes==before && d.dev.s==stock);
-        d.apply("save",encode(d.settings));
+        d.apply("save",saveRequest(d.settings,d.settings));
         CHECK(!d.paused && d.dev.s.high==1500);
     }
     auto sleepSignal=[&](bool going) {
@@ -261,7 +279,7 @@ int main() {
         bool rejected=false;
         if (action=="event") d.refresh();
         else {
-            try { d.apply(action,action=="trial" ? "1500" : encode(d.settings)); }
+            try { d.apply(action,action=="trial" ? "1500" : saveRequest(d.settings,d.settings)); }
             catch (const std::runtime_error &) {rejected=true;}
             CHECK(rejected);
         }
@@ -274,7 +292,7 @@ int main() {
         CHECK(!d.sleeping && d.paused && readText(statusPath)==reason);
         d.refresh();
         CHECK(d.dev.s==stock && d.dev.writes==previous && d.inhibitor<0);
-        d.apply("save",encode(d.settings));
+        d.apply("save",saveRequest(d.settings,d.settings));
         CHECK(d.dev.s.high==1500 && d.inhibitor>=0);
     }
     d.dev.s.high=1800;
@@ -283,9 +301,9 @@ int main() {
     d.dev.s=stock;
     d.refresh();
     CHECK(d.dev.s==stock);
-    d.apply("save",encode(d.settings));
+    d.apply("save",saveRequest(d.settings,d.settings));
     CHECK(d.dev.s.high==1500 && d.inhibitor>=0);
-    d.apply("save",encode(Config{}));
+    d.apply("save",saveRequest(Config{},d.settings));
     CHECK(d.inhibitor<0 && d.dev.s==stock);
     d.stop();
     CHECK(d.dev.s==stock);

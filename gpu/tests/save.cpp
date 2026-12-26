@@ -25,8 +25,11 @@ static int request(int argc,char **argv) {
     std::ofstream("requests",std::ios::app)<<(logOnly?"L":both?"B":"S");
     if (fs::exists("deny")) {std::cerr<<"Отказ службы";return 1;}
     if (fs::exists("skip-write")) return 0;
-    if (both || logOnly) px13::diagnosticsAt("gpu-logging",px13::loggingMode(arg));
-    if (!logOnly) atomicFile(configFile,encode(decode(argv[4])));
+    try {
+        auto next=logOnly ? Config{} : checkedSave(argv[4]);
+        if (both || logOnly) px13::diagnosticsAt("gpu-logging",px13::loggingMode(arg));
+        if (!logOnly) atomicFile(configFile,encode(next));
+    } catch (const std::exception &e) {std::cerr<<e.what(); return 1;}
     return 0;
 }
 
@@ -115,5 +118,18 @@ int main(int argc,char **argv) {
     require(page->findChild<QCheckBox *>("mainsEnabled")->isChecked() &&
             page->findChild<QComboBox *>("mainsProfile1")->currentData().toInt()==1850 &&
             !page->findChild<QCheckBox *>("batteryEnabled")->isChecked(),"Reopen lost settings");
+    ac=page->findChild<QCheckBox *>("mainsEnabled");
+    balanced=page->findChild<QComboBox *>("mainsProfile1");
+    note=page->findChild<QLabel *>("result");
+    auto newer=config();
+    newer.battery.enabled=true;
+    newer.battery.caps[1]=1300;
+    atomicFile(configFile,encode(newer));
+    balanced->setCurrentIndex(balanced->findData(1800));
+    apply();
+    require(module->needsSave() && config()==newer && note->text().contains("изменились") &&
+            balanced->currentData().toInt()==1800,"Stale editor overwrote battery limits");
+    module->load();
+    require(!module->needsSave() && page->findChild<QCheckBox *>("batteryEnabled")->isChecked(),"Reload failed");
     std::cout<<"PASS KCM apply, rejection, readback, duplicate requests and reopen\n";
 }

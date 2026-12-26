@@ -183,7 +183,7 @@ class Q_DECL_HIDDEN GpuModule final : public KCModule {
         else {
             if (logging) args<<"--save-with-logging"<<journal->mode();
             else args<<"--request"<<"save";
-            args<<QString::fromStdString(encode(pending)).trimmed();
+            args<<QString::fromStdString(saveRequest(pending,saved));
         }
         proc->start(program,args);
     }

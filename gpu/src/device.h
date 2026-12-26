@@ -75,6 +75,23 @@ inline std::string encode(const Config &c) {
 inline Config config() {
     return fs::exists(configFile) ? decode(readText(configFile)) : Config{};
 }
+// The root helper forwards this single argument unchanged. Keep both
+// columns together and require an explicit baseline even from older clients.
+inline std::string saveRequest(const Config &next,const Config &expected) {
+    auto before=encode(expected),after=encode(next);
+    before.pop_back();
+    after.pop_back();
+    return before+"|"+after;
+}
+inline Config checkedSave(const std::string &request) {
+    const auto separator=request.find('|');
+    require(separator!=std::string::npos,"Закройте и заново откройте параметры GPU после обновления");
+    const auto expected=decode(request.substr(0,separator));
+    const auto next=decode(request.substr(separator+1));
+    require(request==saveRequest(next,expected),"Неверный формат запроса GPU");
+    require(config()==expected,"Настройки GPU изменились. Черновик оставлен на странице. «Сбросить» перечитает файл и отменит правки");
+    return next;
+}
 inline State parseState(const std::string &mode,std::string table) {
     std::erase_if(table,[](unsigned char ch){return std::isspace(ch);});
     static const std::regex format(
