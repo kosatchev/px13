@@ -56,7 +56,7 @@ if [[ $state != not-installed ]]; then
     if ui=$(dpkg-query -W -f='${db:Status-Status} ${Version}' px13-keyboard 2>&1); then
         case "$ui" in
             "config-files "*|"not-installed "*) ;;
-            "installed 0.2.11") packages=(px13-keyboard "$pkg") ;;
+            "installed 0.2.12") packages=(px13-keyboard "$pkg") ;;
             *) fail "Неизвестная версия или состояние px13-keyboard: $ui" ;;
         esac
     else

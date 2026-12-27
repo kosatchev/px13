@@ -10,7 +10,7 @@ px13_version() {
 px13_rollback_name() {
     local version
     version=$(px13_version driver) || return 1
-    echo "px13-driver-rollback-$version-r7"
+    echo "px13-driver-rollback-$version-r8"
 }
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     set -euo pipefail
