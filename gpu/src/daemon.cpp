@@ -251,14 +251,14 @@ template<class Hardware> struct Daemon {
         return {source+" · "+(trial ? "Проба 60 с · " : "")+labels[in.profile]+" · "+
                 (cap ? std::to_string(cap)+" МГц" : "штатное управление"),cap,ac};
     }
-    std::optional<GpuStatus> sync(std::optional<bool> trialAC=std::nullopt,const std::string *request=nullptr) {
+    std::optional<GpuStatus> sync(std::optional<bool> trialAC=std::nullopt,const SaveRequest *request=nullptr) {
         const auto plan=selectProfile(trialAC);
         if (plan.cap) {
             require(clearDpm(bus),"Служба профилей питания уже управляет GPU через amdgpu_dpm");
             inhibit();
             // Power and inhibitor queries may block. A save is based on
             // the caller's old file, not the new settings being applied.
-            if (request) checkedSave(*request);
+            if (request) request->verify(config());
             else if (!currentProfile()) return {};
             control.set(plan.cap,plan.ac);
             require(dev.load().has_value(),"Источник питания изменился");
@@ -266,6 +266,11 @@ template<class Hardware> struct Daemon {
         // Catch an edit during the transaction before reporting success.
         if (!request && !sleeping && !currentProfile()) return {};
         return GpuStatus{sleeping ? GpuState::sleeping : GpuState::ready,plan.status};
+    }
+    void pauseForConflict() {
+        cancel();
+        paused=GpuStatus{GpuState::conflict,profileConflict};
+        recover();
     }
     // Only an explicit, version-checked save can replace the cached profile.
     // A trial grants no permission to restore a different one afterwards.
@@ -278,9 +283,7 @@ template<class Hardware> struct Daemon {
             fault(e.what(),Failure::reapply);
             return false;
         }
-        cancel();
-        paused=GpuStatus{GpuState::conflict,profileConflict};
-        recover();
+        pauseForConflict();
         return false;
     }
     void refresh() noexcept {
@@ -342,9 +345,16 @@ template<class Hardware> struct Daemon {
             catch (...) { rollbackRequest(); throw; }
         } else {
             require(cmd=="save" || cmd=="save-log-on" || cmd=="save-log-off","Неизвестное действие");
-            // Compare before canceling a trial, touching the log marker or writing GPU state.
-            auto next=checkedSave(value);
-            auto save=[&]{ saveSettings(next,value); };
+            const auto request=parseSave(value);
+            // Compare both baselines against the same snapshot. A stale
+            // editor alone must leave a valid trial running. A changed
+            // daemon profile must release our limit even on rejection.
+            Config stored;
+            try { stored=config(); }
+            catch (...) { pauseForConflict(); throw; }
+            if (stored!=request.expected && stored!=settings) pauseForConflict();
+            request.verify(stored);
+            auto save=[&]{ saveSettings(request); };
             if (cmd=="save") save();
             else {
                 const bool on=cmd=="save-log-on";
@@ -353,14 +363,14 @@ template<class Hardware> struct Daemon {
             }
         }
     }
-    void saveSettings(const Config &next,const std::string &request) {
+    void saveSettings(const SaveRequest &request) {
         auto before=settings;
         cancel();
-        settings=next;
+        settings=request.next;
         try {
             auto status=sync(std::nullopt,&request);
             require(status.has_value(),"Профиль GPU изменился");
-            checkedSave(request);
+            request.verify(config());
             atomicFile(configFile,encode(settings));
             paused.reset();
             report(*status);

@@ -418,6 +418,35 @@ int main() {
     selected=1;
     d.refresh();
     const auto original=d.settings;
+    // Saving a stale draft can be the first event that reveals an
+    // external edit. Do not wait for a later power or timer event.
+    for (auto cmd:{"save","save-log-on","save-log-off"}) for (bool trial:{false,true}) {
+        const bool logging=!strcmp(cmd,"save-log-off");
+        d.apply("logging",logging?"on":"off");
+        if (trial) d.apply("trial","1850");
+        auto external=original;
+        external.mains.enabled=false;
+        atomicFile(configFile,encode(external));
+        if (trial) d.dev.fail=d.dev.writes+1;
+        bool refused=false;
+        try {d.apply(cmd,saveRequest(original,original));}
+        catch (const std::runtime_error &) {refused=true;}
+        CHECK(refused && d.paused && !d.timer && !d.trial);
+        CHECK(config()==external && d.settings==original && px13::enabledAt(loggingPath)==logging);
+        if (trial) fire(d.retry);
+        CHECK(!d.retry && !d.dev.r && d.dev.s==stock && d.inhibitor<0);
+        CHECK(GpuStatus::decode(readText(statusPath)).state==GpuState::conflict);
+        d.apply("save",saveRequest(original,external));
+        CHECK(!d.paused && d.dev.s.high==2000);
+    }
+    d.apply("logging","off");
+    atomicFile(configFile,"v2");
+    bool invalid=false;
+    try {d.apply("save",saveRequest(original,original));}
+    catch (const std::runtime_error &) {invalid=true;}
+    CHECK(invalid && d.paused && d.dev.s==stock && readText(configFile)=="v2");
+    atomicFile(configFile,encode(original));
+    d.apply("save",saveRequest(original,original));
     d.apply("trial","1850");
     d.dev.fail=d.dev.writes+1;
     fire(d.timer);

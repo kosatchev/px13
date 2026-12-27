@@ -87,14 +87,19 @@ inline std::string saveRequest(const Config &next,const Config &expected) {
     after.pop_back();
     return before+"|"+after;
 }
-inline Config checkedSave(const std::string &request) {
+struct SaveRequest {
+    Config expected,next;
+    void verify(const Config &stored) const {
+        require(stored==expected,"Настройки GPU изменились. Черновик оставлен на странице. «Сбросить» перечитает файл и отменит правки");
+    }
+};
+inline SaveRequest parseSave(const std::string &request) {
     const auto separator=request.find('|');
     require(separator!=std::string::npos,"Закройте и заново откройте параметры GPU после обновления");
     const auto expected=decode(request.substr(0,separator));
     const auto next=decode(request.substr(separator+1));
     require(request==saveRequest(next,expected),"Неверный формат запроса GPU");
-    require(config()==expected,"Настройки GPU изменились. Черновик оставлен на странице. «Сбросить» перечитает файл и отменит правки");
-    return next;
+    return {expected,next};
 }
 inline State parseState(const std::string &mode,std::string table) {
     std::erase_if(table,[](unsigned char ch){return std::isspace(ch);});

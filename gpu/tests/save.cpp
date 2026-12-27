@@ -27,7 +27,12 @@ static int request(int argc,char **argv) {
     if (fs::exists("deny")) {std::cerr<<"Отказ службы";return 1;}
     if (fs::exists("skip-write")) return 0;
     try {
-        auto next=logOnly ? Config{} : checkedSave(argv[4]);
+        Config next;
+        if (!logOnly) {
+            const auto save=parseSave(argv[4]);
+            save.verify(config());
+            next=save.next;
+        }
         if (both || logOnly) px13::diagnosticsAt("gpu-logging",px13::loggingMode(arg));
         if (!logOnly) {
             atomicFile(configFile,encode(next));
