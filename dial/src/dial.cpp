@@ -257,6 +257,7 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         phase = Up;
         if (previous == Up) return {};
         last = ms;
+        if (previous == Ignore) return {};
         const auto elapsed=ms-start;
         const bool shortTap=tapCandidate && elapsed>=exitMinMs && elapsed<=Settings::exitTapMaxMs;
         if (toggle || (previous==Corner && on && inCorner && shortTap)) {
@@ -269,8 +270,7 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
             if (s.exitArea!=ExitArea::Anywhere) return {Gesture::Tap,s.tap};
         }
         if ((previous==Outside && s.exitArea==ExitArea::Outside) ||
-            (s.exitArea==ExitArea::Anywhere && shortTap &&
-             (previous==Center || previous==Ring || previous==Outside))) {
+            (s.exitArea==ExitArea::Anywhere && shortTap)) {
             on=false;
             return {Gesture::Disabled};
         }
@@ -311,13 +311,12 @@ Event Dial::sample(int x, int y, bool down, qint64 ms)
         }
         return {};
     }
-    if ((phase == Corner && !inCorner) || (phase == Center && 2*r >= s.center))
-        phase = Ignore;
+    // Leaving the starting zone ends its hold or rotation. A small
+    // displacement can still be a tap anywhere until the finger lifts.
+    if ((phase==Corner && !inCorner) || (phase==Center && 2*r>=s.center) ||
+        (phase==Ring && (2*r<s.center || 2*r>s.diameter)))
+        phase = TapOnly;
     if (phase != Ring) return {};
-    if (2*r < s.center || 2*r > s.diameter) {
-        phase = Ignore;
-        return {};
-    }
     const double a=std::atan2(y-s.y,x-s.x)*180/std::numbers::pi;
     const double delta=std::remainder(a-angle,360.);
     if (s.acceleration>1 && delta!=0) {

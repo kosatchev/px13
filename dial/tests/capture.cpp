@@ -19,6 +19,49 @@ static void activate(Capture<Device> &c,qint64 ms=0) {
     CHECK(c.frame(3800,100,false,false,ms+1000));
     CHECK(c.active());
 }
+static void checkTapBoundaries() {
+    for (bool menu:{false,true}) for (bool swipe:{false,true}) {
+        Settings s;
+        s.menu=menu;
+        s.swipeToActivate=swipe;
+        s.exitArea=ExitArea::Anywhere;
+        CHECK(s.valid());
+        auto tap=[&](int x,int y,int dx,int duration,bool changeProfile=false) {
+            Device dev;
+            Capture pad(dev,s,[](Event){return false;}); // No menu or action packets.
+            CHECK(pad.frame(3800,100,true,false,0));
+            if (swipe) CHECK(pad.frame(3440,460,true,false,1000));
+            CHECK(pad.frame(0,0,false,false,1050) && pad.active());
+            CHECK(pad.frame(x,y,true,false,1200));
+            CHECK(pad.frame(x+dx,y,true,false,1210) && pad.active());
+            if (changeProfile) pad.changeProfile(s);
+            CHECK(pad.frame(0,0,false,false,1200+duration));
+            CHECK(dev.keys.empty());
+            const bool exited=!pad.active();
+            CHECK(pad.stop());
+            return exited;
+        };
+        const int center=s.x+s.center/2,outer=s.x+s.diameter/2;
+        for (auto edge:{center-1,outer}) {
+            CHECK(tap(edge,s.y,1,100));
+            CHECK(tap(edge+1,s.y,-1,100));
+            CHECK(tap(edge,s.y,60,20));
+            CHECK(tap(edge,s.y,60,300));
+            CHECK(!tap(edge,s.y,61,100));
+            CHECK(!tap(edge,s.y,1,19));
+            CHECK(!tap(edge,s.y,1,301));
+            CHECK(!tap(edge,s.y,1,100,true));
+        }
+        CHECK(tap(3665,100,-1,100));
+        CHECK(!tap(3911,100,1,100)); // Invalid coordinate cancels the contact.
+        for (auto mode:{ExitArea::GestureOnly,ExitArea::Corner,ExitArea::Outside}) {
+            s.exitArea=mode;
+            CHECK(!tap(center-1,s.y,1,100));
+            CHECK(!tap(outer,s.y,1,100));
+            CHECK(!tap(3665,100,-1,100));
+        }
+    }
+}
 // Replay the same stroke with either ordering of the timer and first
 // frame. Neither ordering may toggle the ring halfway through the stroke.
 static void checkIdleBoundary() {
@@ -62,6 +105,7 @@ static void checkIdleBoundary() {
 }
 int main() {
     checkIdleBoundary();
+    checkTapBoundaries();
     Settings s;
     for (bool active:{false,true}) for (bool extra:{false,true}) {
         Device dev;

@@ -184,7 +184,7 @@ public:
     void cancelTouch() { phase = Ignore; }
 private:
     Settings s;
-    enum Phase { Up, Ignore, Outside, Corner, Center, Ring } phase = Up;
+    enum Phase { Up, Ignore, TapOnly, Outside, Corner, Center, Ring } phase = Up;
     bool on = false;
     enum class Swipe { Waiting, Moving, Ready } swipe = Swipe::Waiting;
     bool tapCandidate = false, inCorner = false;
