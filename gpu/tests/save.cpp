@@ -23,6 +23,7 @@ static int request(int argc,char **argv) {
     const bool both=action=="--save-with-logging" && argc==5;
     if (!logOnly && !both && !(action=="--request" && arg=="save" && argc==5)) return 2;
     std::ofstream("requests",std::ios::app)<<(logOnly?"L":both?"B":"S");
+    if (fs::exists("cancel")) return 126;
     if (fs::exists("deny")) {std::cerr<<"Отказ службы";return 1;}
     if (fs::exists("skip-write")) return 0;
     try {
@@ -218,6 +219,30 @@ int main(int argc,char **argv) {
     apply();
     require(!module->needsSave() && config().mains.caps[1]==1650 && readText("requests")==previous+"LLS",
             "Could not retry after recovery");
+    auto *dc=page->findChild<QCheckBox *>("batteryEnabled");
+    require(dc && dc->isChecked() && ac->isChecked(),"Expected two active columns");
+    balanced->setCurrentIndex(balanced->findData(1500));
+    const auto beforeRestore=config();
+    for (auto fail:{"cancel","deny","skip-write"}) {
+        atomicFile(fail,"1");
+        require(until([&]{return reset->isEnabled();}),"Restore unavailable");
+        reset->click();
+        require(!ac->isEnabled() && ac->isChecked() && balanced->currentData().toInt()==1500,
+                "Restore replaced a draft before confirmation");
+        require(until([&]{return ac->isEnabled();}) && dc->isChecked() && ac->isChecked() &&
+                balanced->currentData().toInt()==1500 && module->needsSave() && config()==beforeRestore,
+                "Failed restore lost a draft");
+        fs::remove(fail);
+    }
+    apply();
+    require(config().mains.caps[1]==1500 && config().mains.enabled,"Cancelled restore leaked into Apply");
+    balanced->setCurrentIndex(balanced->findData(1300));
+    require(until([&]{return reset->isEnabled();}),"Restore still unavailable");
+    reset->click();
+    require(until([&]{return ac->isEnabled();}) && !dc->isChecked() && !ac->isChecked() &&
+            !module->needsSave() && balanced->currentData().toInt()==1500 &&
+            !config().mains.enabled && !config().battery.enabled && config().mains.caps[1]==1500,
+            "Confirmed restore failed to keep saved limits");
     delete module;
     std::cout<<"PASS KCM apply, rejection, readback, duplicate requests, reopen and conflict recovery\n";
 }

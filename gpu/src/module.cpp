@@ -145,9 +145,11 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
             },Qt::QueuedConnection);
         },Qt::QueuedConnection);
     }
-    void apply(bool temporary,bool savePage=false) {
+    enum class Action { save, trial, reapply, restore };
+    void apply(Action action) {
         if (busy()) return;
-        const bool logging=savePage && journal->dirty();
+        const bool temporary=action==Action::trial;
+        const bool logging=action==Action::save && journal->dirty();
         const bool loggingOnly=logging && draft==saved;
         // The global Apply action also works while this page is hidden.
         // Recheck the small status file without probing the GPU itself.
@@ -165,12 +167,16 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
                 return;
             }
         }
-        auto pending=draft;
+        // The restore action operates on the last saved columns. Leave the
+        // editor untouched until the helper and the saved file agree.
+        const bool restoring=action==Action::restore;
+        auto pending=restoring ? saved : draft;
+        if (restoring) pending.mains.enabled=pending.battery.enabled=false;
         const int cap=freq->value();
         beginOperation();
         panel->setEnabled(false);
         note->setText("Ожидание подтверждения прав администратора…");
-        auto finish=[this,temporary,pending,logging,loggingOnly](bool ok,QString error) {
+        auto finish=[this,temporary,restoring,pending,logging,loggingOnly](bool ok,QString error) {
             if (ok && !temporary && !loggingOnly) {
                 try {
                     if (decode(readText(configFile))!=pending) {
@@ -179,6 +185,7 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
                     } else {
                         saved=pending;
                         serviceStatus.state=GpuState::ready;
+                        if (restoring) showConfig(saved);
                     }
                 } catch (const std::exception &e) {
                     ok=false;
@@ -257,7 +264,7 @@ public:
             if (busy() || needsSave() || serviceStatus.state!=GpuState::conflict) return;
             // Never authorize values that have not been shown to the user.
             if (fileProfile!=saved) load();
-            else apply(false);
+            else apply(Action::reapply);
         });
         const char *names[]={"Энергосбережение","Сбалансированный","Производительность"};
         auto *grid=new QGridLayout;
@@ -338,14 +345,8 @@ public:
             slider->setValue(ticks);
             dirty();
         });
-        connect(trial,&QPushButton::clicked,this,[this]{apply(true);});
-        connect(reset,&QPushButton::clicked,this,[this]{
-            auto next=saved;
-            next.mains.enabled=false;
-            next.battery.enabled=false;
-            showConfig(next);
-            apply(false);
-        });
+        connect(trial,&QPushButton::clicked,this,[this]{apply(Action::trial);});
+        connect(reset,&QPushButton::clicked,this,[this]{apply(Action::restore);});
         connect(&ticker,&QTimer::timeout,this,&GpuModule::monitor);
         widget()->installEventFilter(this);
         load();
@@ -358,7 +359,7 @@ public:
         return KCModule::eventFilter(obj,event);
     }
     void defaultSettings() override {showConfig({});}
-    void writeSettings() override {if (draft!=saved || journal->dirty()) apply(false,true);}
+    void writeSettings() override {if (draft!=saved || journal->dirty()) apply(Action::save);}
     void readSettings() override {
         note->clear();
         try {
