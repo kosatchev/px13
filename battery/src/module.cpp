@@ -161,24 +161,31 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         else hint->setText("Изменения из KDE сохраняются для следующих загрузок. Кнопка «100% до перезагрузки» действует временно.");
         updateState(edited(),!limit->editing() && draft==Config{});
     }
-    void sampleProfile() {
+    // Reading the file records conflicts. Only a value shown to the user
+    // or an explicit choice may replace the baseline for the next save.
+    bool observeProfile() {
         try {
             const auto latest=device.load();
-            if (!valid || latest!=observed) {
-                const bool follow=!edited();
-                observed=latest;
-                valid=true;
-                reconcile(follow);
-                if (edited()) result->clear();
-                else result->setText("Порог обновлён из системных настроек.");
-            }
+            if (valid && latest==observed) return false;
+            observed=latest;
+            valid=true;
+            return true;
         } catch (const std::exception &e) {
             valid=false;
             result->setText(QString::fromUtf8(e.what()));
+            return false;
         }
     }
     void sample() {
-        if (!busy()) sampleProfile();
+        const bool follow=!edited();
+        if (!busy() && observeProfile()) {
+            reconcile(follow);
+            if (edited()) result->clear();
+            else result->setText("Порог обновлён из системных настроек.");
+        }
+        samplePower();
+    }
+    void samplePower() {
         int level=-1;
         QString state;
         current=-1;
@@ -421,7 +428,7 @@ public:
         sample();
     }
     void defaultSettings() override {
-        sampleProfile();
+        const bool changed=observeProfile();
         // Disabling a focused editor emits editingFinished synchronously.
         // Keep that programmatic focus change inside the Defaults action.
         const QSignalBlocker block(limit);
@@ -430,7 +437,8 @@ public:
             setDraft({});
             reconcile(false);
         }
-        refresh();
+        if (changed) samplePower();
+        else refresh();
     }
     void writeSettings() override {
         if (!limit->commitText()) {

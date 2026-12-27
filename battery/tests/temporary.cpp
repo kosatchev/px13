@@ -163,6 +163,41 @@ int main(int argc,char **argv) {
     page->save();
     CHECK(logging->isEnabled() && device.load()==Config{true,85} && device.threshold()==85);
 
+    // Defaults must not accept a version that the clean editor has never
+    // shown. Neither Apply nor the next periodic sample grants permission.
+    enum class Defaults { reset, keepMine, alreadyShown };
+    for (auto choice:{Defaults::reset,Defaults::keepMine,Defaults::alreadyShown}) {
+        device.store({true,80});
+        device.writeThreshold(80);
+        page->load();
+        CHECK(enabled->isChecked() && limit->value()==80 && !page->needsSave());
+        device.store({true,85});
+        device.writeThreshold(85);
+        if (choice==Defaults::alreadyShown) {
+            QApplication::sendEvent(page->widget(),&shownAgain);
+            CHECK(limit->value()==85 && !page->needsSave());
+        }
+        page->defaults();
+        CHECK(!enabled->isChecked() && limit->value()==80 && page->needsSave());
+        if (choice!=Defaults::alreadyShown) {
+            CHECK(keep->isVisible() && shown->text().endsWith("85%"));
+            page->save();
+            CHECK(logging->isEnabled() && page->needsSave() && device.load()==Config{true,85});
+            QApplication::sendEvent(page->widget(),&shownAgain);
+            CHECK(keep->isVisible() && shown->text().endsWith("85%") && !enabled->isChecked());
+            if (choice==Defaults::reset) {
+                page->load();
+                CHECK(!keep->isVisible() && !page->needsSave() && enabled->isChecked() && limit->value()==85);
+                continue;
+            }
+            keep->click();
+        }
+        CHECK(!keep->isVisible());
+        page->save();
+        waitSaved();
+        CHECK(device.load()==Config{} && device.threshold()==85);
+    }
+
     // Let the helper finish its atomic save without delivering the Qt
     // completion callback. Another writer can already supersede the result.
     enum class Late { profile, disabled, reset, threshold, unreadable, missing };
