@@ -387,6 +387,38 @@ int main() {
         check(sd_bus_message_rewind(sig.p,true));
         Daemon<Fake>::owner(sig.p,&d,nullptr);
     };
+    // The start signal can predate our subscription. Exercise the initial
+    // property read, split/direct owner changes and a temporary read error.
+    for (int path:{0,1,2,3}) {
+        d.apply("trial","1850");
+        preparingForSleep=path==3 ? -1 : 1;
+        if (path==0) d.checkSleep();
+        if (path==1) {
+            loginOwner(":1.2","");
+            profileSignal("ActiveProfile");
+            CHECK(d.sleeping && d.dev.s==stock);
+            rejectTrial("1650");
+            loginOwner("",":1.3");
+        }
+        if (path==2) loginOwner(":1.2",":1.3");
+        if (path==3) {
+            d.checkSleep();
+            CHECK(d.sleeping && d.sleepProbe && d.dev.s==stock);
+            rejectTrial("1650");
+            preparingForSleep=1;
+            fire(d.sleepProbe);
+        }
+        CHECK(d.sleeping && !d.sleepProbe && !d.timer && !d.trial && d.inhibitor<0);
+        CHECK(d.dev.s==stock && GpuStatus::decode(readText(statusPath)).state==GpuState::sleeping);
+        CHECK(readText(statusPath).find("Сон ·")!=std::string::npos);
+        rejectTrial("1650");
+        preparingForSleep=0;
+        sleepSignal(false);
+        CHECK(!d.sleeping && d.dev.s.high==1500 && d.inhibitor>=0);
+    }
+    d.apply("trial","1850");
+    sleepSignal(false);
+    CHECK(!d.trial && !d.timer && d.dev.s.high==1500);
     for (int path:{0,1,2,3,4}) {
         sleepSignal(true);
         loginOwner(":1.2","");

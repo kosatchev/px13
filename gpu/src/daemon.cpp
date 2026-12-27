@@ -431,21 +431,36 @@ template<class Hardware> struct Daemon {
         sleepProbe=sd_event_source_unref(sleepProbe);
         probeAttempts=0;
     }
+    void suspendControl(const char *reason) noexcept {
+        if (sleeping) {
+            // logind can confirm sleep after a wait. Update the reason
+            // without repeating a release or covering an active rollback.
+            if (recovery==Recovery::none) report({GpuState::sleeping,reason});
+            return;
+        }
+        sleeping=true;
+        retry=sd_event_source_unref(retry);
+        fault(reason,Failure::sleep);
+        uninhibit();
+    }
     void wake() {
         sleeping=false;
         if (px13::enabledAt(loggingPath)) std::cerr<<"event=resume\n";
         if (recovery!=Recovery::none) recover();
         else refresh();
     }
-    // A replacement logind may never send the previous owner's wake signal.
-    // Only resume after a positive observation that it is no longer preparing.
+    // Both startup and an owner change can miss either edge of a sleep.
+    // Subscribe first, then reconcile with the current owner's property.
     void checkSleep() noexcept {
         int preparing=1;
         if (sd_bus_get_property_trivial(bus,login,loginPath,manager,"PreparingForSleep",nullptr,'b',&preparing)>=0) {
             cancelSleepProbe();
-            if (!preparing) wake();
+            if (preparing) suspendControl("Сон · управление приостановлено");
+            else if (sleeping) wake();
+            else refresh();
             return;
         }
+        suspendControl("Ожидание подтверждения состояния сна от logind");
         // Keep this backoff independent of the GPU rollback budget. After
         // exhaustion a power event or the next logind signal can still help.
         constexpr unsigned delays[]={1,3,10};
@@ -466,12 +481,10 @@ template<class Hardware> struct Daemon {
         const char *name,*old,*next;
         if (sd_bus_message_read(msg,"sss",&name,&old,&next)<=0) return 0;
         if (!strcmp(name,login)) {
-            d.uninhibit();
             d.cancelSleepProbe();
-            if (d.sleeping) {
-                if (*next) d.checkSleep();
-                return 0;
-            }
+            if (*old) d.suspendControl("Ожидание службы logind");
+            if (*next) d.checkSleep();
+            return 0;
         }
         if (d.sleeping) return 0;
         if (*old && !d.paused) d.fault("Сервис питания перезапущен");
@@ -483,12 +496,13 @@ template<class Hardware> struct Daemon {
         int going;
         if (sd_bus_message_read(msg,"b",&going)<=0) return 0;
         d.cancelSleepProbe();
-        if (going) {
-            d.sleeping=true;
-            d.retry=sd_event_source_unref(d.retry);
-            d.fault("Сон · управление приостановлено",Failure::sleep);
-            d.uninhibit();
-        } else if (d.sleeping) d.wake();
+        if (going) d.suspendControl("Сон · управление приостановлено");
+        else if (d.sleeping) d.wake();
+        else {
+            // A wake without its matching start still expires a trial.
+            d.cancel();
+            d.refresh();
+        }
         return 0;
     }
     static int quit(sd_event_source *,const signalfd_siginfo *,void *ctx) {
@@ -530,7 +544,7 @@ template<class Hardware> struct Daemon {
         check(sd_bus_match_signal(bus,nullptr,power,powerPath,"org.freedesktop.DBus.Properties","PropertiesChanged",changed,this));
         check(sd_bus_match_signal(bus,nullptr,login,loginPath,manager,"PrepareForSleep",sleepEvent,this));
         check(sd_bus_request_name(bus,service,0));
-        refresh();
+        checkSleep();
         int rc=sd_event_loop(loop);
         stop(false);
         report({GpuState::stopped,"Служба остановлена"});
