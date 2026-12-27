@@ -29,9 +29,19 @@ struct Message {
     sd_bus_message *p=nullptr;
     ~Message(){sd_bus_message_unref(p);}
 };
+struct PowerTimeout : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Error {
     sd_bus_error e=SD_BUS_ERROR_NULL;
     ~Error(){sd_bus_error_free(&e);}
+    // Only transport timeouts on read-only power properties are retryable.
+    // Access errors and malformed replies retain their original semantics.
+    int powerReply(int rc) const {
+        if (rc<0 && (rc==-ETIMEDOUT || sd_bus_error_has_name(&e,SD_BUS_ERROR_NO_REPLY) ||
+                     sd_bus_error_has_name(&e,SD_BUS_ERROR_TIMEOUT) ||
+                     sd_bus_error_has_name(&e,SD_BUS_ERROR_TIMED_OUT)))
+            throw PowerTimeout("Служба питания не ответила вовремя");
+        return rc;
+    }
 };
 int check(int rc, std::source_location loc=std::source_location::current()) {
     if (rc<0) throw std::runtime_error(std::string("D-Bus ")+std::to_string(loc.line())+" "+strerror(-rc));
@@ -40,7 +50,7 @@ int check(int rc, std::source_location loc=std::source_location::current()) {
 bool clearDpm(sd_bus *bus) {
     Message m;
     Error err;
-    int rc=sd_bus_get_property(bus,profiles,ppPath,profiles,"ActionsInfo",&err.e,&m.p,"aa{sv}");
+    int rc=err.powerReply(sd_bus_get_property(bus,profiles,ppPath,profiles,"ActionsInfo",&err.e,&m.p,"aa{sv}"));
     if (rc<0) {
         // Older providers on KDE neon report a missing ActionsInfo as InvalidArgs.
         // Still require a valid legacy list. Never fall back on denied access.
@@ -48,8 +58,9 @@ bool clearDpm(sd_bus *bus) {
                 sd_bus_error_has_name(&err.e,SD_BUS_ERROR_INVALID_ARGS),
                 "Не удалось прочитать ActionsInfo службы профилей питания");
         Message legacy;
-        require(sd_bus_get_property(bus,profiles,ppPath,profiles,"Actions",nullptr,&legacy.p,"as")>=0 &&
-                sd_bus_message_enter_container(legacy.p,'a',"s")>0,
+        Error fallback;
+        const int result=sd_bus_get_property(bus,profiles,ppPath,profiles,"Actions",&fallback.e,&legacy.p,"as");
+        require(fallback.powerReply(result)>=0 && sd_bus_message_enter_container(legacy.p,'a',"s")>0,
                 "Не удалось прочитать Actions службы профилей питания");
         const char *action;
         while (check(sd_bus_message_read(legacy.p,"s",&action)))
@@ -87,7 +98,7 @@ template<class Hardware> struct Daemon {
     unsigned probeAttempts=0;
     // Permission to apply a profile and the obligation to finish a
     // transaction are independent. Sleep can suspend the retry timer.
-    enum class Recovery { none, release, profile };
+    enum class Recovery { none, release, profile, power };
     Recovery recovery=Recovery::none;
     unsigned attempts=0;
     Hardware dev;
@@ -160,11 +171,13 @@ template<class Hardware> struct Daemon {
         catch (const std::exception &e) { retryRecovery(e.what(),Recovery::release); }
     }
     void retryRecovery(const char *reason,Recovery step) {
-        // Release and reapply share the same bounded number of attempts.
+        // Release, power reads and reapply share one bounded retry budget.
         constexpr unsigned delays[]={1,3,10};
         recovery=step;
+        const auto message=step==Recovery::power ? std::string(reason) :
+            std::string("Ошибка возврата GPU: ")+reason;
         if (retry || sleeping) {
-            report({GpuState::recovering,std::string("Ошибка возврата GPU: ")+reason},true);
+            report({GpuState::recovering,message},true);
             return;
         }
         if (attempts<std::size(delays)) {
@@ -174,22 +187,30 @@ template<class Hardware> struct Daemon {
                     static_cast<Daemon*>(ctx)->recover();
                     return 0;
                 },this)>=0) {
-                report({GpuState::recovering,std::string("Ошибка возврата GPU: ")+reason+
+                report({GpuState::recovering,message+
                         ". Повтор через "+std::to_string(delay)+" с"},true);
                 return;
             }
         }
-        const char *message=step==Recovery::profile ? "Не удалось восстановить профиль GPU. " :
+        if (step==Recovery::power) {
+            // We already released our limit. A later event may safely
+            // restart the checks without clearing an ownership conflict.
+            clearRetry();
+            report({GpuState::error,message+". Ожидание события питания."},true);
+            return;
+        }
+        const char *failure=step==Recovery::profile ? "Не удалось восстановить профиль GPU. " :
                                                     "Не удалось снять лимит GPU. Проверьте режим AMDGPU. ";
-        lost(OwnershipLost(std::string(message)+reason));
+        lost(OwnershipLost(std::string(failure)+reason));
     }
-    enum class Failure { stop, reapply, sleep };
+    enum class Failure { stop, reapply, power, sleep };
     void fault(const char *text,Failure action=Failure::stop) noexcept {
         cancel();
         try {
             control.release(true);
             uninhibit();
             if (action==Failure::reapply) retryRecovery(text,Recovery::profile);
+            else if (action==Failure::power) retryRecovery(text,Recovery::power);
             else {
                 clearRetry();
                 report({action==Failure::sleep ? GpuState::sleeping : GpuState::error,text},action!=Failure::sleep);
@@ -211,12 +232,13 @@ template<class Hardware> struct Daemon {
     Input input(bool ac) {
         int battery=1;
         Error err;
-        int result=sd_bus_get_property_trivial(bus,power,powerPath,power,"OnBattery",&err.e,'b',&battery);
+        int result=err.powerReply(sd_bus_get_property_trivial(bus,power,powerPath,power,"OnBattery",&err.e,'b',&battery));
         if (result<0 && err.e.message) throw std::runtime_error(err.e.message);
         check(result);
         require(ac == (battery == 0),"AC0 и UPower расходятся. Ожидание обновления питания");
         char *p=nullptr;
-        check(sd_bus_get_property_string(bus,profiles,ppPath,profiles,"ActiveProfile",nullptr,&p));
+        Error profile;
+        check(profile.powerReply(sd_bus_get_property_string(bus,profiles,ppPath,profiles,"ActiveProfile",&profile.e,&p)));
         std::string name(p);
         free(p);
         int index=name=="power-saver" ? 0 : name=="balanced" ? 1 : name=="performance" ? 2 : -1;
@@ -300,6 +322,7 @@ template<class Hardware> struct Daemon {
             }
         }
         catch (const OwnershipLost &e) { lost(e); }
+        catch (const PowerTimeout &e) { fault(e.what(),Failure::power); }
         catch (const TransientWrite &e) {
             const bool canRestore=target(settings,last)!=0;
             fault(e.what(),canRestore ? Failure::reapply : Failure::stop);

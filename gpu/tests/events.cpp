@@ -14,7 +14,10 @@ enum class Api { current, unknownProperty, invalidArgs, denied, unavailable };
 std::atomic<Api> api=Api::current;
 std::atomic<int> legacyReads=0;
 std::atomic<int> editDuringPowerQuery=-1;
+std::atomic<const char *> timeoutProperty=nullptr;
 int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *out,void*,sd_bus_error *error) {
+    if (const char *key=timeoutProperty.load(); key && !strcmp(key,name))
+        return sd_bus_error_set_const(error,SD_BUS_ERROR_TIMEOUT,"Power service timeout");
     if (!strcmp(name,"PreparingForSleep")) {
         ++sleepReads;
         int preparing=preparingForSleep;
@@ -419,6 +422,66 @@ int main() {
     CHECK(d.sleeping && d.sleepProbe && sleepReads==reads+1);
     fire(d.sleepProbe);
     CHECK(!d.sleeping && d.dev.s.high==1500);
+    // A temporary read error on wake has no write to roll back. Retry
+    // the whole decision, including the legacy provider and current AC0.
+    for (auto key:{"OnBattery","ActiveProfile","ActionsInfo","Actions"}) {
+        sleepSignal(true);
+        api=!strcmp(key,"Actions") ? Api::invalidArgs : Api::current;
+        timeoutProperty=key;
+        sleepSignal(false);
+        CHECK(!d.sleeping && d.dev.s==stock && d.retry && d.attempts==1 && d.inhibitor<0);
+        timeoutProperty=nullptr;
+        selected=1;
+        fire(d.retry);
+        CHECK(!d.retry && !d.attempts && !d.paused && d.dev.s.high==2000);
+        selected=0;
+        api=Api::current;
+        d.refresh();
+    }
+    enum class DuringReadRetry { exhausted, dpm, denied, disagreement, unplug, sleep, edit, foreign };
+    for (auto path:{DuringReadRetry::exhausted,DuringReadRetry::dpm,DuringReadRetry::denied,
+                    DuringReadRetry::disagreement,DuringReadRetry::unplug,DuringReadRetry::sleep,
+                    DuringReadRetry::edit,DuringReadRetry::foreign}) {
+        sleepSignal(true);
+        timeoutProperty="OnBattery";
+        sleepSignal(false);
+        CHECK(d.retry && d.dev.s==stock);
+        const auto count=d.dev.writes;
+        if (path==DuringReadRetry::exhausted) {
+            for (unsigned i=1;i<=3;i++) {
+                CHECK(d.attempts==i);
+                fire(d.retry);
+            }
+            CHECK(GpuStatus::decode(readText(statusPath)).state==GpuState::error);
+        } else {
+            timeoutProperty=nullptr;
+            if (path==DuringReadRetry::dpm) conflict=true;
+            if (path==DuringReadRetry::denied) api=Api::denied;
+            if (path==DuringReadRetry::disagreement) battery=true;
+            if (path==DuringReadRetry::unplug) { d.dev.ac=false; battery=true; }
+            if (path==DuringReadRetry::edit) atomicFile(configFile,encode(Config{}));
+            if (path==DuringReadRetry::foreign) d.dev.s={"manual",600,1700};
+            if (path==DuringReadRetry::sleep) sleepSignal(true);
+            else fire(d.retry);
+        }
+        CHECK(!d.retry && !d.attempts && d.dev.writes==count);
+        if (path==DuringReadRetry::edit || path==DuringReadRetry::foreign) {
+            CHECK(d.paused && d.dev.s==(path==DuringReadRetry::edit ? stock : State{"manual",600,1700}));
+            d.dev.s=stock;
+            d.apply("save",saveRequest(d.settings,config()));
+            CHECK(!d.paused && d.dev.s.high==1500);
+            continue;
+        }
+        CHECK(!d.paused && d.dev.s==stock);
+        timeoutProperty=nullptr;
+        conflict=false;
+        api=Api::current;
+        battery=false;
+        d.dev.ac=true;
+        if (path==DuringReadRetry::sleep) sleepSignal(false);
+        else profileSignal("ActiveProfile");
+        CHECK(d.dev.s.high==1500 && !d.retry);
+    }
     // The start signal can predate our subscription. Exercise the initial
     // property read, split/direct owner changes and a temporary read error.
     for (int path:{0,1,2,3}) {
