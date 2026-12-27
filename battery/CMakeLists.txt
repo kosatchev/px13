@@ -24,6 +24,7 @@ target_compile_definitions(kcm_px13_battery PRIVATE PX13_LOCAL)
 configure_file(../common/settings-px13.desktop share/systemsettings/categories/settings-px13.desktop COPYONLY)
 
 enable_testing()
+px13_journal_tests()
 add_executable(battery-test tests/controller.cpp)
 target_include_directories(battery-test PRIVATE src)
 add_test(NAME controller COMMAND battery-test)

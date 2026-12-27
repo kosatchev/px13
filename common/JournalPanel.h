@@ -124,17 +124,25 @@ class Q_DECL_HIDDEN JournalPanel final : public QWidget {
             if (!previous.isEmpty()) changes.removePaths(previous);
         }
     }
-    void syncMarker() {
-        if (dirty()) {watchMarker();return;}
-        const bool previous=saved;
-        load();
-        if (previous!=saved && changed) changed();
+    void readMarker() {
+        watchMarker();
+        saved=enabledAt(marker.toStdString());
     }
 public:
     std::function<void()> changed;
     bool dirty() const { return saved!=enabled->isChecked(); }
     bool requested() const { return enabled->isChecked(); }
     QString mode() const { return requested() ? "on" : "off"; }
+    void syncMarker() {
+        // The baseline follows the file, even when the editor has a draft.
+        // Only a previously clean form follows the new value automatically.
+        const bool keepDraft=dirty(),previous=saved;
+        readMarker();
+        if (previous==saved) return;
+        if (!keepDraft) enabled->setChecked(saved);
+        if (!dirty()) notice->hide();
+        if (changed) changed();
+    }
     void freeze(bool busy) {
         enabled->setEnabled(!busy);
         // A directory notification delivered during authorization or a
@@ -142,19 +150,19 @@ public:
         if (!busy) syncMarker();
     }
     void load() {
-        watchMarker();
-        saved=enabledAt(marker.toStdString());
+        readMarker();
         enabled->setChecked(saved);
         notice->hide();
     }
-    void defaults() { enabled->setChecked(false); notice->hide(); }
+    void defaults() { readMarker(); enabled->setChecked(false); notice->hide(); }
     bool confirm() {
-        if (enabledAt(marker.toStdString())!=requested()) {
+        readMarker();
+        if (dirty()) {
             notice->setText("Изменение журнала не подтверждено. Повторите сохранение.");
             notice->show();
             return false;
         }
-        load();
+        notice->hide();
         return true;
     }
     bool saveUser() {
@@ -209,7 +217,12 @@ public:
         connect(&changes,&QFileSystemWatcher::directoryChanged,this,[this] {
             if (enabled->isEnabled()) syncMarker();
         });
-        connect(enabled,&QCheckBox::clicked,this,[this]{notice->hide(); if (changed) changed();});
+        connect(enabled,&QCheckBox::clicked,this,[this]{
+            // The event loop may still have the directory change queued.
+            readMarker();
+            notice->hide();
+            if (changed) changed();
+        });
         connect(view,&QPushButton::clicked,this,[this]{fetch(false);});
         connect(save,&QPushButton::clicked,this,[this]{fetch(true);});
         load();

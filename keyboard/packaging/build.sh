@@ -19,7 +19,7 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
         options=(-DCMAKE_PREFIX_PATH="$SDK" -DKF6CoreAddons_DIR="$PWD/.sdk" -DKF6KCMUtils_DIR="$PWD/.sdk")
     fi
     cmake -S . -B build -G Ninja "${options[@]}"
-    cmake --build build --parallel 2 --target kcm_px13_system kcm_px13_mock keyboard-test
+    cmake --build build --parallel 2 --target kcm_px13_system kcm_px13_mock keyboard-test journal-editors
     ctest --test-dir build --output-on-failure
     cc=(x86_64-linux-gnu-gcc-13 -I"$driver" "${flags[@]}" -Wall -Wextra -Werror -O2 -D_FORTIFY_SOURCE=3
         -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now src/control.c)
@@ -54,7 +54,7 @@ install -m 0644 packaging/{control,postinst,postrm,85-px13-keyboard.rules,build.
 common=../common
 if [[ -f common/Journal.cmake ]]; then common=common; fi
 mkdir -p "$src/common"
-install -m 0644 "$common"/{Journal.cmake,LogMarker.h,JournalEvents.h,JournalPanel.h,SettingsModule.h} "$src/common/"
+install -m 0644 "$common"/{Journal.cmake,LogMarker.h,JournalEvents.h,JournalPanel.h,JournalEditors.cpp,SettingsModule.h} "$src/common/"
 install -m 0644 CMakeLists.txt "$src/"
 install -m 0644 "$category" "$src/"
 deb="${name}_${version}_amd64.deb"

@@ -37,6 +37,7 @@ target_link_libraries(kcm_px13_dial PRIVATE dial Qt6::Widgets Qt6::DBus KF6::KCM
 configure_file(../common/settings-px13.desktop share/systemsettings/categories/settings-px13.desktop COPYONLY)
 
 enable_testing()
+px13_journal_tests()
 add_executable(dial-test tests/test.cpp)
 target_link_libraries(dial-test PRIVATE dial)
 add_test(NAME gestures COMMAND dial-test)

@@ -61,7 +61,9 @@ public:
         defaultSettings();
     }
     void save() final {
-        if (!pending) writeSettings();
+        if (pending) return;
+        journal->syncMarker();
+        writeSettings();
     }
 };
 }

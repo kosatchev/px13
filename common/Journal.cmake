@@ -8,3 +8,13 @@ function(px13_journal target)
         "${PX13_SYSTEMD_INCLUDE}")
     target_link_libraries(${target} PRIVATE -l:libsystemd.so.0)
 endfunction()
+
+function(px13_journal_tests)
+    add_executable(journal-editors "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/JournalEditors.cpp")
+    target_link_libraries(journal-editors PRIVATE Qt6::Widgets)
+    px13_journal(journal-editors)
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tmp")
+    add_test(NAME journal-editors COMMAND journal-editors)
+    set_tests_properties(journal-editors PROPERTIES TIMEOUT 10 ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;TMPDIR=${CMAKE_BINARY_DIR}/tmp;DBUS_SYSTEM_BUS_ADDRESS=disabled:;DBUS_SESSION_BUS_ADDRESS=disabled:")
+endfunction()

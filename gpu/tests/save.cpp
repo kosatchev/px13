@@ -180,6 +180,23 @@ int main(int argc,char **argv) {
     recover->click();
     require(until([&]{return recover->isHidden() && trial->isEnabled();}) &&
             !module->needsSave() && config()==newer && readText("requests")==requests+"SS","Explicit reapply failed");
+    logging=page->findChild<QCheckBox *>("logging");
+    const auto previous=readText("requests");
+    for (bool on:{false,true}) {
+        logging->click();
+        require(module->needsSave() && logging->isChecked()==on,"Logging draft missing");
+        px13::diagnosticsAt("gpu-logging",on);
+        module->save(); // Before the marker notification reaches this editor.
+        require(!module->needsSave() && ac->isEnabled() && readText("requests")==previous,
+                "Identical external change requested another authorization");
+    }
+    logging->click();
+    px13::diagnosticsAt("gpu-logging",false);
+    logging->click();
+    require(logging->isChecked() && module->needsSave(),"Undo compared against stale logging state");
+    apply();
+    require(!module->needsSave() && px13::enabledAt("gpu-logging") && readText("requests")==previous+"L",
+            "Logging change was not committed independently");
     delete module;
     std::cout<<"PASS KCM apply, rejection, readback, duplicate requests, reopen and conflict recovery\n";
 }

@@ -22,6 +22,7 @@ target_link_libraries(kcm_px13_gpu PRIVATE Qt6::Widgets KF6::KCMUtils KF6::CoreA
 configure_file(../common/settings-px13.desktop share/systemsettings/categories/settings-px13.desktop COPYONLY)
 
 enable_testing()
+px13_journal_tests()
 add_executable(gpu-policies tests/policies.cpp)
 target_include_directories(gpu-policies PRIVATE src)
 add_test(NAME policies COMMAND gpu-policies)

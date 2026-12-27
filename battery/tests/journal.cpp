@@ -54,7 +54,7 @@ int main(int argc,char **argv) {
         auto expect=[&](bool on) {
             QElapsedTimer clock;
             clock.start();
-            while (first.requested()!=on && clock.elapsed()<1000) {
+            while ((first.requested()!=on || first.dirty()) && clock.elapsed()<1000) {
                 app.processEvents();
                 QThread::msleep(5);
             }
@@ -74,10 +74,13 @@ int main(int argc,char **argv) {
         CHECK(notifications==3);
         first.defaults();
         CHECK(first.dirty() && !first.requested());
-        toggle->click();
-        CHECK(second.saveUser());
+        diagnosticsAt((dir+"/unrelated").toStdString(),true);
         app.processEvents();
         CHECK(first.dirty() && !first.requested() && notifications==3);
+        toggle->click();
+        CHECK(second.saveUser());
+        expect(false);
+        CHECK(notifications==4);
         first.load();
         CHECK(!first.dirty() && !first.requested());
     }
