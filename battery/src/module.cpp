@@ -16,7 +16,7 @@
 #include <QTimer>
 #include <QSpinBox>
 #include <QSignalBlocker>
-#ifndef PX13_LOCAL
+#if !defined(PX13_LOCAL) && !defined(PX13_FIXTURE)
 #include "powerdevil.h"
 #endif
 #include <QVBoxLayout>
@@ -103,7 +103,7 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
     Gauge *gauge;
     QPushButton *full,*restore;
     QTimer ticker;
-    bool valid=true;
+    bool valid=true,temporary=false;
     int current=-1;
 
     void refresh() {
@@ -111,12 +111,13 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         enabled->setEnabled(change && (current>=0 || saved.enabled));
         for (auto *button:levels->buttons()) button->setEnabled(change && draft.enabled && current>=0);
         limit->setEnabled(change && draft.enabled && current>=0);
-        bool ready=change && current>=0 && draft==saved;
+        const bool ready=change && draft==saved;
+        const ChargeTarget target{saved,temporary};
         full->setVisible(!saved.enabled || saved.limit<100);
         full->setText(saved.enabled ? "100% до перезагрузки" : "Установить 100%");
-        full->setEnabled(ready && current!=100 && (!saved.enabled || current==saved.limit));
+        full->setEnabled(ready && target.canStartFull(current));
         restore->setVisible(saved.enabled);
-        restore->setEnabled(ready && saved.enabled && current!=saved.limit);
+        restore->setEnabled(ready && target.canRestore(current));
         if (!valid) hint->setText("Проверьте файл настройки. Автоматическая запись пропущена.");
         else if (current<0) hint->setText(readError.isEmpty() ? QString("Порог BAT0 недоступен.") : readError);
         else if (current<50 && draft==saved && saved.enabled)
@@ -126,6 +127,8 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
                 : "Синхронизация и восстановление отключатся. Чтобы снять текущий порог, установите 100%.");
         else if (!saved.enabled)
             hint->setText("Синхронизация выключена. «Установить 100%» снимает текущее ограничение.");
+        else if (temporary)
+            hint->setText(QString("Включён режим «100% до перезагрузки». Нажмите «Вернуть порог», чтобы завершить его и сохранить ограничение %1%.").arg(saved.limit));
         else if (saved.limit==100)
             hint->setText(current==100 ? "Постоянный порог 100% применён." :
                 "Сохранено 100%. Нажмите «Вернуть порог», чтобы восстановить 100%.");
@@ -156,10 +159,12 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         int level=-1;
         QString state;
         current=-1;
+        temporary=false;
         readError.clear();
 #ifdef PX13_LOCAL
         level=67;
         state="Заряжается · имитация";
+        temporary=device.isFull();
         current=device.threshold();
 #else
         try {
@@ -168,6 +173,7 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
             auto text=readLine(bat/"status");
             state=text=="Charging" ? "Заряжается" : text=="Full" ? "Заряжена" :
                   text=="Discharging" ? "Разряжается" : text=="Not charging" ? "Не заряжается" : "Статус неизвестен";
+            temporary=device.isFull();
             current=device.threshold();
         } catch (const std::exception &e) {readError=QString::fromUtf8(e.what());}
 #endif
@@ -216,10 +222,12 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         }
 #else
         auto *proc=helperProcess([this,pending]{complete(false,pending,"Не удалось запустить pkexec.");});
+#ifndef PX13_FIXTURE
         connect(proc,&QProcess::finished,proc,[saving,pending,cmd](int rc,QProcess::ExitStatus exit){
             if (rc!=0 || exit!=QProcess::NormalExit || cmd=="diagnostics" || (saving && !pending.enabled)) return;
             refreshPowerDevil(QDBusConnection::sessionBus());
         });
+#endif
         result->setText("Ожидание подтверждения прав администратора…");
         connect(proc,&QProcess::finished,this,[this,pending,success,proc,logging](int rc,QProcess::ExitStatus exit){
             bool ok=rc==0 && exit==QProcess::NormalExit;
@@ -228,12 +236,17 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
             if (msg.isEmpty()) msg="Изменение не подтверждено. Проверьте порог драйвера.";
             complete(ok,pending,ok ? QString(success) : msg,logging);
         });
-        QStringList args{"/usr/libexec/px13-battery",cmd};
+        QStringList args{cmd};
         if (logging) args<<journal->mode();
         if (saving) args<<QString::fromStdString(pending.encode());
         if (cmd!="diagnostics") args<<QString::fromStdString(saved.encode());
         if (cmd!="diagnostics" && (!saving || pending.enabled)) args<<QString::number(current);
+#ifdef PX13_FIXTURE
+        proc->start(QCoreApplication::applicationDirPath()+"/battery-fixture",args);
+#else
+        args.prepend("/usr/libexec/px13-battery");
         proc->start("/usr/bin/pkexec",args);
+#endif
 #endif
     }
 public:
@@ -307,6 +320,8 @@ public:
         QString localMarker;
 #ifdef PX13_LOCAL
         localMarker=QString::fromStdString((device.file.parent_path()/"diagnostics-local").string());
+#elif defined(PX13_FIXTURE)
+        localMarker=QDir::current().filePath("config/battery-diagnostics");
 #endif
         journal=new px13::JournalPanel("battery","Заряд батареи",true,localMarker);
         layout->addWidget(journal);

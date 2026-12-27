@@ -53,6 +53,17 @@ struct ConcurrentWrite : Fake {
     void prepareFull() {Fake::prepareFull(); now=external;}
 };
 int main(){
+    {
+        Fake bat;
+        bat.saved={true,80};
+        bat.full=true;
+        bat.now=80;
+        Controller<Fake> ctrl{bat};
+        ctrl.boot(true,80,false);
+        CHECK(bat.full && !bat.writes);
+        ctrl.temporary(false,bat.saved,80);
+        CHECK(!bat.full && !bat.writes && bat.saved.limit==80);
+    }
     // Retry an unreadable event, then deliver an independent notification
     // either before or after a successful read of the original event.
     for (bool full:{false,true}) for (bool early:{false,true})

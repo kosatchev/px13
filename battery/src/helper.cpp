@@ -69,7 +69,8 @@ void execute(const Request &r,Device &dev) {
     Lock lock;
     if (r.logging.value_or(false)) dev.identify();
     if (r.changesThreshold() && r.expected.enabled && (r.action==Action::full || r.shown<0))
-        require(observed==dev.confirmed(r.expected),"Порог отличается от сохранённого. Обновите страницу или верните порог");
+        require(ChargeTarget{r.expected,dev.isFull()}.aligned(observed),
+                "Порог отличается от сохранённого. Обновите страницу или верните порог");
     switch (r.action) {
     case Action::boot: ctrl.boot(); break;
     case Action::resume:
@@ -110,7 +111,7 @@ void watch(Device &dev) {
             const auto c=io.load();
             // The profile and verified temporary marker are our last confirmed
             // target. A fresh watch has no evidence about earlier changes.
-            return !c.enabled || io.threshold()==io.confirmed(c);
+            return !c.enabled || ChargeTarget{c,io.isFull()}.aligned(io.threshold());
         } catch (...) { return false; }
     });
     observer.run();

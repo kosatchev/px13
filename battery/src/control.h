@@ -35,6 +35,21 @@ struct Config {
     }
 };
 
+// The persistent profile and a confirmed temporary override are distinct.
+// Comparing two percentages alone cannot tell whether restore has work to do.
+struct ChargeTarget {
+    Config saved;
+    bool temporary;
+    int expected() const { return temporary ? 100 : saved.limit; }
+    bool aligned(int current) const { return !saved.enabled || current==expected(); }
+    bool canStartFull(int current) const {
+        return current>=0 && current<100 && aligned(current);
+    }
+    bool canRestore(int current) const {
+        return current>=0 && saved.enabled && (temporary || current!=saved.limit);
+    }
+};
+
 // The helper's guard belongs to a notification, not to the next successful
 // read. Claim it under the controller lock before BAT0 can fail a read.
 // A retry keeps the same notice. Later notifications get a new one.
@@ -127,14 +142,14 @@ template<class IO> struct Controller {
             return;
         }
         if (externalLimit(current)) return;
-        const bool full=io.isFull();
-        if (resume && !continuous && current!=(full ? 100 : c.limit)) {
+        const ChargeTarget target{c,io.isFull()};
+        if (resume && !continuous && !target.aligned(current)) {
             log("stage=conflict BAT0=%d action=skip-watch-gap",current);
             return;
         }
-        log("stage=restore temporary_full=%d",int(full));
-        change(full ? 100 : c.limit,current,resume);
-        if (!full && io.pending()) io.markFull(false);
+        log("stage=restore temporary_full=%d",int(target.temporary));
+        change(target.expected(),current,resume);
+        if (!target.temporary && io.pending()) io.markFull(false);
         io.stageSave(0);
     }
     int currentThreshold(int observed) {
