@@ -38,7 +38,7 @@ struct Error {
         if (rc<0 && (rc==-ETIMEDOUT || sd_bus_error_has_name(&e,SD_BUS_ERROR_NO_REPLY) ||
                      sd_bus_error_has_name(&e,SD_BUS_ERROR_TIMEOUT) ||
                      sd_bus_error_has_name(&e,SD_BUS_ERROR_TIMED_OUT)))
-            throw TransientPower(timeoutMessage);
+            throw TransientCheck(timeoutMessage);
         return rc;
     }
 };
@@ -97,7 +97,7 @@ template<class Hardware> struct Daemon {
     unsigned probeAttempts=0;
     // Permission to apply a profile and the obligation to finish a
     // transaction are independent. Sleep can suspend the retry timer.
-    enum class Recovery { none, release, profile, power };
+    enum class Recovery { none, release, profile, recheck };
     Recovery recovery=Recovery::none;
     unsigned attempts=0;
     Hardware dev;
@@ -170,10 +170,10 @@ template<class Hardware> struct Daemon {
         catch (const std::exception &e) { retryRecovery(e.what(),Recovery::release); }
     }
     void retryRecovery(const char *reason,Recovery step) {
-        // Release, power reads and reapply share one bounded retry budget.
+        // Release, prerequisite checks and reapply share one bounded retry budget.
         constexpr unsigned delays[]={1,3,10};
         recovery=step;
-        const auto message=step==Recovery::power ? std::string(reason) :
+        const auto message=step==Recovery::recheck ? std::string(reason) :
             std::string("Ошибка возврата GPU: ")+reason;
         if (retry || sleeping) {
             report({GpuState::recovering,message},true);
@@ -191,7 +191,7 @@ template<class Hardware> struct Daemon {
                 return;
             }
         }
-        if (step==Recovery::power) {
+        if (step==Recovery::recheck) {
             // We already released our limit. A later event may safely
             // restart the checks without clearing an ownership conflict.
             clearRetry();
@@ -202,14 +202,14 @@ template<class Hardware> struct Daemon {
                                                     "Не удалось снять лимит GPU. Проверьте режим AMDGPU. ";
         lost(OwnershipLost(std::string(failure)+reason));
     }
-    enum class Failure { stop, reapply, power, sleep };
+    enum class Failure { stop, reapply, recheck, sleep };
     void fault(const char *text,Failure action=Failure::stop) noexcept {
         cancel();
         try {
             control.release(true);
             uninhibit();
             if (action==Failure::reapply) retryRecovery(text,Recovery::profile);
-            else if (action==Failure::power) retryRecovery(text,Recovery::power);
+            else if (action==Failure::recheck) retryRecovery(text,Recovery::recheck);
             else {
                 clearRetry();
                 report({action==Failure::sleep ? GpuState::sleeping : GpuState::error,text},action!=Failure::sleep);
@@ -325,7 +325,7 @@ template<class Hardware> struct Daemon {
             }
         }
         catch (const OwnershipLost &e) { lost(e); }
-        catch (const TransientPower &e) { fault(e.what(),Failure::power); }
+        catch (const TransientCheck &e) { fault(e.what(),Failure::recheck); }
         catch (const TransientWrite &e) {
             const bool canRestore=target(settings,last)!=0;
             fault(e.what(),canRestore ? Failure::reapply : Failure::stop);

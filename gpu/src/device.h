@@ -22,12 +22,14 @@ inline const fs::path configFile="/etc/px13/gpu.conf";
 inline constexpr char statusPath[]="/run/px13-gpu/status";
 #endif
 inline const fs::path journal="/run/px13-gpu/transaction";
+inline std::string trimEnd(std::string data) {
+    while (!data.empty() && std::isspace(static_cast<unsigned char>(data.back()))) data.pop_back();
+    return data;
+}
 inline std::string readText(const fs::path &path) {
     std::ifstream f(path);
     require(f.good(),"Нет доступа к параметру устройства или файлу");
-    std::string data{std::istreambuf_iterator<char>(f),{}};
-    while (!data.empty() && std::isspace(static_cast<unsigned char>(data.back()))) data.pop_back();
-    return data;
+    return trimEnd({std::istreambuf_iterator<char>(f),{}});
 }
 inline void atomicFile(const fs::path &path,const std::string &text) {
     auto tmp=path.string()+".new";
@@ -127,7 +129,11 @@ inline fs::path findGpu() {
     require(!found.empty(),"Не найден AMDGPU этого PX13");
     return found;
 }
-struct TransientPower : std::runtime_error { using std::runtime_error::runtime_error; };
+// A transient check restarts profile selection, never an individual write.
+struct TransientCheck : std::runtime_error { using std::runtime_error::runtime_error; };
+inline bool transientIo(int error) {
+    return error==EINTR || error==EAGAIN || error==EBUSY || error==EIO || error==ETIMEDOUT;
+}
 struct Device {
     fs::path path;
     fs::path gpu() {
@@ -138,11 +144,26 @@ struct Device {
     std::string id() {return gpu().filename();}
     bool online() const {
         auto value=px13::acOnline();
-        if (!value) throw TransientPower("Неизвестный источник питания AC0");
+        if (!value) throw TransientCheck("Неизвестный источник питания AC0");
         return *value;
     }
+    // Only the two live AMDGPU controls may briefly disappear or return
+    // no data on wake. Keep identity, profile and journal errors separate.
+    static std::string readControl(const fs::path &file) {
+        char data[4096];
+        const int fd=open(file.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+        const auto n=fd<0 ? -1 : read(fd,data,sizeof data);
+        const int error=n<0 ? errno : 0;
+        if (fd>=0) close(fd);
+        constexpr auto unavailable="Параметры AMDGPU временно недоступны";
+        if (error==ENOENT || transientIo(error)) throw TransientCheck(unavailable);
+        require(n>=0 && n<ssize_t(sizeof data),"Не удалось прочитать параметры AMDGPU");
+        auto value=trimEnd(std::string(data,n));
+        if (value.empty()) throw TransientCheck(unavailable);
+        return value;
+    }
     static State stateAt(const fs::path &p) {
-        return parseState(readText(p/"power_dpm_force_performance_level"),readText(p/"pp_od_clk_voltage"));
+        return parseState(readControl(p/"power_dpm_force_performance_level"),readControl(p/"pp_od_clk_voltage"));
     }
     State state() { return stateAt(gpu()); }
     void put(const char *file,std::string text) {
@@ -152,7 +173,7 @@ struct Device {
         ssize_t n=write(fd,text.data(),text.size());
         const int error=n<0 ? errno : 0;
         const bool closed=close(fd)==0;
-        if (error==EINTR || error==EAGAIN || error==EBUSY || error==EIO || error==ETIMEDOUT)
+        if (transientIo(error))
             throw TransientWrite("Временная ошибка записи AMDGPU");
         require(closed && n==ssize_t(text.size()),"Ошибка записи AMDGPU");
     }

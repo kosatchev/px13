@@ -489,6 +489,58 @@ int main() {
     d.dev.readAc=nullptr;
     selected=0;
     d.refresh();
+    // On wake the PCI device can be known before its control files are
+    // readable. Use the actual AMDGPU parser up to the first write.
+    fs::create_directory("card");
+    const auto table="OD_SCLK:\n0: 600Mhz\n1: 2900Mhz\nOD_RANGE:\nSCLK: 600Mhz 2900Mhz\n";
+    enum class GpuRead { missing, empty, mode, invalid, exhausted, unplug, foreign };
+    for (auto path:{GpuRead::missing,GpuRead::empty,GpuRead::mode,GpuRead::invalid,
+                    GpuRead::exhausted,GpuRead::unplug,GpuRead::foreign}) {
+        sleepSignal(true);
+        const auto count=d.dev.writes;
+        atomicFile("card/power_dpm_force_performance_level",path==GpuRead::mode ? "\n" : "auto\n");
+        atomicFile("card/pp_od_clk_voltage",path==GpuRead::mode ? table :
+            path==GpuRead::invalid ? "OD_SCLK:0:600Mhz1:2900MhzOD_RANGE:SCLK:600Mhz3000Mhz" : "");
+        if (path==GpuRead::missing) fs::remove("card/pp_od_clk_voltage");
+        d.dev.readState=[] {return Device::stateAt("card");};
+        sleepSignal(false);
+        CHECK(!d.sleeping && d.dev.s==stock && d.dev.writes==count && !d.dev.r && d.inhibitor<0);
+        if (path==GpuRead::invalid || path==GpuRead::exhausted) {
+            if (path==GpuRead::exhausted) {
+                for (unsigned i=1;i<=3;i++) {
+                    CHECK(d.retry && d.attempts==i);
+                    timeoutProperty=i==1 ? "OnBattery" : nullptr;
+                    fire(d.retry);
+                }
+            }
+            CHECK(!d.retry && !d.attempts && !d.paused && d.dev.writes==count && d.inhibitor<0);
+            CHECK(GpuStatus::decode(readText(statusPath)).state==GpuState::error);
+            d.dev.readState=nullptr;
+            d.refresh();
+            continue;
+        }
+        CHECK(d.retry && d.attempts==1);
+        atomicFile("card/pp_od_clk_voltage",table);
+        atomicFile("card/power_dpm_force_performance_level","auto\n");
+        CHECK(d.dev.state()==stock);
+        d.dev.readState=nullptr;
+        selected=1;
+        if (path==GpuRead::unplug) {d.dev.ac=false;battery=true;}
+        if (path==GpuRead::foreign) d.dev.s={"manual",600,1700};
+        fire(d.retry);
+        CHECK(!d.retry && !d.attempts && !d.trial);
+        if (path==GpuRead::unplug || path==GpuRead::foreign) {
+            CHECK(d.dev.writes==count && d.inhibitor<0 && !d.dev.r);
+            CHECK(d.dev.s==(path==GpuRead::foreign ? State{"manual",600,1700} : stock));
+            CHECK(bool(d.paused)==(path==GpuRead::foreign));
+            d.dev.ac=true;
+            battery=false;
+            d.dev.s=stock;
+        } else CHECK(!d.paused && d.dev.s.high==2000 && d.inhibitor>=0);
+        selected=0;
+        if (d.paused) d.apply("save",saveRequest(d.settings,config()));
+        else d.refresh();
+    }
     enum class DuringReadRetry { exhausted, dpm, denied, disagreement, unplug, sleep, edit, foreign };
     for (auto path:{DuringReadRetry::exhausted,DuringReadRetry::dpm,DuringReadRetry::denied,
                     DuringReadRetry::disagreement,DuringReadRetry::unplug,DuringReadRetry::sleep,
