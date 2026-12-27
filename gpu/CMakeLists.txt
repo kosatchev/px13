@@ -40,7 +40,6 @@ target_include_directories(gpu-events PRIVATE src "${PX13_SYSTEMD_INCLUDE}")
 target_link_libraries(gpu-events PRIVATE -l:libsystemd.so.0)
 add_test(NAME events COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/events.sh" $<TARGET_FILE:gpu-events> "${CMAKE_BINARY_DIR}")
 set_tests_properties(events PROPERTIES TIMEOUT 10)
-set_tests_properties(policies settings PROPERTIES LABELS release)
 
 # A separate test plugin keeps the installed module and real credentials out of this test.
 add_library(gpu-save-module MODULE src/module.cpp)

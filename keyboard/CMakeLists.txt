@@ -52,6 +52,8 @@ add_dependencies(keyboard-test control-mock kcm_px13_mock)
 add_test(NAME settings-and-helper COMMAND keyboard-test $<TARGET_FILE:kcm_px13_mock> --mock)
 set_tests_properties(settings-and-helper PROPERTIES TIMEOUT 20
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;TMPDIR=${CMAKE_BINARY_DIR}/tmp")
+add_test(NAME control COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/control.sh" $<TARGET_FILE:control-mock>)
+set_tests_properties(control PROPERTIES TIMEOUT 20 ENVIRONMENT "TMPDIR=${CMAKE_BINARY_DIR}/tmp")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/common/Journal.cmake")
     include(common/Journal.cmake)

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 tmp=$(mktemp -d "$TMPDIR/control.XXXXXX")
-ctl="$PWD/build/control-mock"
+ctl=${1:-"$PWD/build/control-mock"}
 cd "$tmp"
 mkdir state led
 echo 255 > led/max_brightness

@@ -7,6 +7,11 @@ px13_version() {
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] || return 1
     echo "$version"
 }
+px13_rollback_name() {
+    local version
+    version=$(px13_version driver) || return 1
+    echo "px13-driver-rollback-$version-r5"
+}
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     set -euo pipefail
     cd "$px13_root"

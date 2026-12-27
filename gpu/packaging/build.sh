@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 umask 022
 mkdir -p build/{home,tmp} ../dist
 export HOME="$PWD/build/home" TMPDIR="$PWD/build/tmp"
-bash build.sh --release
+bash build.sh
 stage=$(mktemp -d "$PWD/build/deb.XXXXXX")
 root="$stage/root"
 plugin=usr/lib/x86_64-linux-gnu/qt6/plugins/plasma/kcms/systemsettings_qwidgets
@@ -28,7 +28,7 @@ deb="px13-gpu_${version}_amd64.deb"
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"
-bash tests/package.sh "$stage/check" --release
+bash tests/package.sh "$stage/check"
 test -z "$(find "$stage/check" \( -type l -o -perm /6022 \) -print)"
 grep -aFq '/usr/libexec/px13-gpud' "$root/$plugin/kcm_px13_gpu.so"
 grep -aFq '/usr/bin/pkexec' "$root/$plugin/kcm_px13_gpu.so"

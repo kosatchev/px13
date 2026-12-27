@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 driver=../driver
 if [[ -d driver ]]; then driver=driver; fi
 umask 022
-mkdir -p build/{home,tmp} ../dist
+mkdir -p build/{home,tmp}
 export HOME="$PWD/build/home" TMPDIR="$PWD/build/tmp"
 export DBUS_SESSION_BUS_ADDRESS=disabled: DBUS_SYSTEM_BUS_ADDRESS=disabled:
 export XDG_CACHE_HOME="$HOME/cache" XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/share" XDG_RUNTIME_DIR="$TMPDIR/run"
@@ -20,12 +20,13 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
     fi
     cmake -S . -B build -G Ninja "${options[@]}"
     cmake --build build --parallel 2 --target kcm_px13_system kcm_px13_mock keyboard-test journal-editors
-    ctest --test-dir build --output-on-failure
+    ctest --test-dir build --no-tests=error --output-on-failure
     cc=(x86_64-linux-gnu-gcc-13 -I"$driver" "${flags[@]}" -Wall -Wextra -Werror -O2 -D_FORTIFY_SOURCE=3
         -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now src/control.c)
     "${cc[@]}" -o build/px13-keyboard-control
-    bash tests/control.sh
 )
+if [[ ${1:-} == --check ]]; then exit 0; fi
+mkdir -p ../dist
 name=px13-keyboard
 version=$(sed -n 's/^Version: //p' packaging/control)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]

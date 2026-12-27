@@ -11,4 +11,4 @@ fi
 export DBUS_SESSION_BUS_ADDRESS=disabled: DBUS_SYSTEM_BUS_ADDRESS=disabled:
 cmake -S . -B build/local -G Ninja "${options[@]}"
 cmake --build build/local --parallel 2
-ctest --test-dir build/local --output-on-failure
+ctest --test-dir build/local --no-tests=error --output-on-failure

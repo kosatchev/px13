@@ -8,11 +8,7 @@ if [[ -f ../keyboard/.sdk/env ]]; then
     options=(-DCMAKE_PREFIX_PATH="$SDK" -DKF6CoreAddons_DIR="$PWD/../keyboard/.sdk" -DKF6KCMUtils_DIR="$PWD/../keyboard/.sdk")
 fi
 export TMPDIR="$PWD/build/tmp" HOME="$PWD/build/home"
+export DBUS_SYSTEM_BUS_ADDRESS=disabled: DBUS_SESSION_BUS_ADDRESS=disabled:
 cmake -S . -B build -G Ninja "${options[@]}"
-if [[ ${1:-} == --release ]]; then
-    cmake --build build --parallel 2 --target px13-gpud kcm_px13_gpu gpu-policies gpu-gui-test
-    ctest --test-dir build -L release --no-tests=error --output-on-failure
-else
-    cmake --build build --parallel 2
-    ctest --test-dir build --output-on-failure
-fi
+cmake --build build --parallel 2
+ctest --test-dir build --no-tests=error --output-on-failure

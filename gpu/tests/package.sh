@@ -31,7 +31,6 @@ test "$(xmllint --nonet --xpath 'boolean(
 echo "PASS localized GPU authorization prompt"
 grep -Fxq 'ExecStopPost=/usr/libexec/px13-gpud --restore' "$root/usr/lib/systemd/system/$unit"
 grep -Fxq 'BusName=org.px13.GPU' "$root/usr/lib/systemd/system/$unit"
-if [[ ${2:-} == --release ]]; then exit 0; fi
 tmp=$(mktemp -d "$TMPDIR/categories.XXXXXX")
 cd "$tmp"
 mkdir -p categories
