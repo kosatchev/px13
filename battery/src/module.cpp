@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "SettingsModule.h"
+#include "PercentEditor.h"
 #include "device.h"
 #include <KCModule>
 #include <KPluginFactory>
@@ -97,7 +98,7 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
     Config saved,draft;
     QCheckBox *enabled;
     QButtonGroup *levels;
-    QSpinBox *limit;
+    px13::PercentEditor *limit;
     QLabel *capacity,*threshold,*hint,*result;
     QString readError;
     Gauge *gauge;
@@ -106,12 +107,13 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
     bool valid=true,temporary=false;
     int current=-1;
 
+    bool edited() const { return draft!=saved || limit->editing(); }
     void refresh() {
         bool change=valid && !busy();
         enabled->setEnabled(change && (current>=0 || saved.enabled));
         for (auto *button:levels->buttons()) button->setEnabled(change && draft.enabled && current>=0);
         limit->setEnabled(change && draft.enabled && current>=0);
-        const bool ready=change && draft==saved;
+        const bool ready=change && !edited();
         const ChargeTarget target{saved,temporary};
         full->setVisible(!saved.enabled || saved.limit<100);
         full->setText(saved.enabled ? "100% до перезагрузки" : "Установить 100%");
@@ -120,6 +122,7 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         restore->setEnabled(ready && target.canRestore(current));
         if (!valid) hint->setText("Проверьте файл настройки. Автоматическая запись пропущена.");
         else if (current<0) hint->setText(readError.isEmpty() ? QString("Порог BAT0 недоступен.") : readError);
+        else if (limit->editing()) hint->setText("Введите порог от 50 до 100% и нажмите «Применить».");
         else if (current<50 && draft==saved && saved.enabled)
             hint->setText("Внешний порог ниже 50%. Автоматическое восстановление пропущено. Выберите допустимый порог или верните сохранённый.");
         else if (draft!=saved)
@@ -135,7 +138,7 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         else if (current!=saved.limit)
             hint->setText(QString("Сохранено %1%. Текущий порог отличается. Перед временной зарядкой верните порог или задайте новый.").arg(saved.limit));
         else hint->setText("Изменения из KDE сохраняются для следующих загрузок. Кнопка «100% до перезагрузки» действует временно.");
-        updateState(draft!=saved,draft==Config{});
+        updateState(edited(),!limit->editing() && draft==Config{});
     }
     void sample() {
         if (!busy()) {
@@ -144,7 +147,7 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
                 if (!valid || latest!=saved) {
                     // A failed read changes availability, not whether the
                     // user has edited the last successfully loaded profile.
-                    const bool clean=draft==saved;
+                    const bool clean=!edited();
                     valid=true;
                     saved=latest;
                     if (clean) showConfig(latest);
@@ -309,12 +312,9 @@ public:
             row->addWidget(b);
         }
         row->addStretch();
-        limit=new QSpinBox;
+        limit=new px13::PercentEditor(50);
         limit->setObjectName("limit");
         limit->setAccessibleName("Порог зарядки");
-        limit->setRange(50,100);
-        limit->setSuffix("%");
-        limit->setKeyboardTracking(false);
         row->insertWidget(row->count()-1,limit);
         layout->addLayout(row);
         hint=label("");
@@ -341,6 +341,7 @@ public:
         journal=new px13::JournalPanel("battery","Заряд батареи",true,localMarker);
         layout->addWidget(journal);
         journal->changed=[this]{result->clear();refresh();};
+        limit->onEdit(this,[this]{refresh();});
         layout->addStretch();
         connect(enabled,&QCheckBox::clicked,this,[this](bool on){draft.enabled=on;result->clear();refresh();});
         connect(levels,&QButtonGroup::idClicked,limit,&QSpinBox::setValue);
@@ -372,7 +373,13 @@ public:
         if (valid) showConfig({});
         else refresh();
     }
-    void writeSettings() override {if (draft!=saved || journal->dirty()) request("save");}
+    void writeSettings() override {
+        if (!limit->commitText()) {
+            result->setText("Введите порог от 50 до 100%.");
+            return;
+        }
+        if (draft!=saved || journal->dirty()) request("save");
+    }
 };
 K_PLUGIN_CLASS_WITH_JSON(BatteryModule,"metadata.json")
 #include "module.moc"

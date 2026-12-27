@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QFile>
+#include <QKeyEvent>
 #include <QDir>
 #include <QThread>
 #include <QElapsedTimer>
@@ -145,6 +146,31 @@ int main(int argc, char **argv) {
         module->save();
         wait();
         CHECK(!module->needsSave());
+        // A second editor changes logging before the user commits 42%.
+        parent.show();
+        box->setFocus();
+        app.processEvents();
+        box->selectAll();
+        for (auto digit:QString("42")) {
+            QKeyEvent key(QEvent::KeyPress,digit.unicode(),Qt::NoModifier,QString(digit));
+            QApplication::sendEvent(box,&key);
+        }
+        CHECK(box->hasFocus() && box->value()==12 && box->text()=="42%" && module->needsSave());
+        CHECK(QFile::remove(marker));
+        QElapsedTimer external;
+        external.start();
+        while (logging->isChecked() && external.elapsed()<1000) {
+            app.processEvents();
+            QThread::msleep(5);
+        }
+        CHECK(!logging->isChecked() && box->hasFocus() && box->text()=="42%" && module->needsSave());
+        module->save();
+        wait();
+        CHECK(!module->needsSave() && read("state/profile")=="42,67,100\n42\n");
+        logging->click();
+        box->setValue(12);
+        module->save();
+        wait();
         // A second editor added 50% while this page was still open.
         auto replaceFile=[](const char *name,const QByteArray &data) {
             QFile f(name);

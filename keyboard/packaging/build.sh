@@ -55,7 +55,7 @@ install -m 0644 packaging/{control,postinst,postrm,85-px13-keyboard.rules,build.
 common=../common
 if [[ -f common/Journal.cmake ]]; then common=common; fi
 mkdir -p "$src/common"
-install -m 0644 "$common"/{Journal.cmake,LogMarker.h,JournalEvents.h,JournalPanel.h,JournalEditors.cpp,SettingsModule.h} "$src/common/"
+install -m 0644 "$common"/{Journal.cmake,LogMarker.h,JournalEvents.h,JournalPanel.h,JournalEditors.cpp,SettingsModule.h,PercentEditor.h} "$src/common/"
 install -m 0644 CMakeLists.txt "$src/"
 install -m 0644 "$category" "$src/"
 deb="${name}_${version}_amd64.deb"

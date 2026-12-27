@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
@@ -105,4 +106,36 @@ int main(int argc,char **argv) {
     page->save();
     waitSaved();
     CHECK(device.load()==Config{false,93} && readLine(thresholdPath)=="93");
+    // Let the periodic refresh run with a valid uncommitted number in
+    // the editor. Hiding or changing focus would implicitly commit it.
+    std::ofstream(bat/"present")<<"1";
+    device.store({true,80});
+    device.writeThreshold(80);
+    page->load();
+    limit->setFocus();
+    app.processEvents();
+    limit->selectAll();
+    auto key=[&](QChar c) {
+        QKeyEvent digit(QEvent::KeyPress,c.unicode(),Qt::NoModifier,QString(c));
+        QApplication::sendEvent(limit,&digit);
+    };
+    key('9');
+    page->save();
+    CHECK(limit->text()=="9%" && page->needsSave() && device.threshold()==80 && logging->isEnabled());
+    key('3');
+    CHECK(limit->value()==80 && limit->text()=="93%" && !full->isEnabled());
+    device.store({true,85});
+    device.writeThreshold(85);
+    auto *shown=page->widget()->findChild<QLabel *>("threshold");
+    CHECK(shown);
+    QElapsedTimer clock;
+    clock.start();
+    while (!shown->text().endsWith("85%") && clock.elapsed()<6000) {
+        app.processEvents();
+        QThread::msleep(10);
+    }
+    CHECK(shown->text().endsWith("85%") && limit->hasFocus() && limit->text()=="93%" && page->needsSave());
+    page->save();
+    waitSaved();
+    CHECK(device.threshold()==93 && device.load()==Config{true,93});
 }

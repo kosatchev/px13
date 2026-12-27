@@ -1,6 +1,7 @@
 #include "trial.h"
 #include "profile.h"
 #include "SettingsModule.h"
+#include "PercentEditor.h"
 #include <KCModule>
 #include <KPluginFactory>
 #include <QListWidget>
@@ -116,9 +117,9 @@ struct Presets {
     }
 };
 
-class PercentBox final : public QSpinBox {
+class Q_DECL_HIDDEN PercentBox final : public px13::PercentEditor {
 public:
-    using QSpinBox::QSpinBox;
+    PercentBox():PercentEditor(1) {}
     QList<int> occupied;
     void stepBy(int steps) override {
         const int dir=steps>0 ? 1 : -1;
@@ -190,6 +191,10 @@ class Q_DECL_HIDDEN KeyboardModule final : public px13::SettingsModule {
 #endif
     }
 #endif
+    void updateSaveState() {
+        const bool editing=!draft.factory && percent->editing();
+        updateState(editing || draft!=saved || forceSteps,!editing && draft==Presets{} && (!mismatch || forceSteps));
+    }
     void refresh() {
         QSignalBlocker block(percent);
         const int n=draft.selected;
@@ -205,7 +210,7 @@ class Q_DECL_HIDDEN KeyboardModule final : public px13::SettingsModule {
 #ifndef PX13_SYSTEM
         test->setEnabled(!busy() && !draft.factory);
 #endif
-        updateState(draft!=saved || forceSteps,draft==Presets{} && (!mismatch || forceSteps));
+        updateSaveState();
     }
     void rebuild() {
         QSignalBlocker block(list);
@@ -379,9 +384,6 @@ public:
         percent=new PercentBox;
         percent->setAccessibleName(name->text());
         name->setBuddy(percent);
-        percent->setRange(1,100);
-        percent->setSuffix("%");
-        percent->setKeyboardTracking(false);
         caption=new QLabel;
         add=new QPushButton(QIcon::fromTheme("list-add"),"Добавить");
         remove=new QPushButton(QIcon::fromTheme("list-remove"),"Удалить");
@@ -419,7 +421,8 @@ public:
 #endif
         journal=new px13::JournalPanel("keyboard","Подсветка клавиатуры",false,localMarker);
         layout->addWidget(journal);
-        journal->changed=[this]{refresh();};
+        journal->changed=[this]{updateSaveState();};
+        percent->onEdit(this,[this]{updateSaveState();});
         layout->addStretch(1);
         ticker.setInterval(250);
         connect(&ticker,&QTimer::timeout,this,[this] {
@@ -511,6 +514,10 @@ public:
         rebuild();
     }
     void writeSettings() override {
+        if (!draft.factory && !percent->commitText()) {
+            status->setText("Введите яркость от 1 до 100%.");
+            return;
+        }
         if (draft==saved && !forceSteps) {journal->saveUser(); refresh(); return;}
 #ifdef PX13_SYSTEM
         if (oversize && (!forceSteps || expectedDisk.isEmpty())) {
