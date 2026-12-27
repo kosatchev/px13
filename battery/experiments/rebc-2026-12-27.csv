@@ -1,0 +1,8 @@
+sample,phase,bat0_threshold_percent,rebc_byte0_hex,rebc_byte1_hex,rebc_byte0_decimal
+1,baseline,100,64,08,100
+2,baseline,100,64,08,100
+3,trial,80,50,08,80
+4,trial,80,50,0C,80
+5,trial,85,55,0C,85
+6,trial,85,55,0C,85
+7,restored,100,64,0C,100
