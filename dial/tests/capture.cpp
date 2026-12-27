@@ -19,7 +19,49 @@ static void activate(Capture<Device> &c,qint64 ms=0) {
     CHECK(c.frame(3800,100,false,false,ms+1000));
     CHECK(c.active());
 }
+// Replay the same stroke with either ordering of the timer and first
+// frame. Neither ordering may toggle the ring halfway through the stroke.
+static void checkIdleBoundary() {
+    for (auto mode:{ExitArea::Corner,ExitArea::Outside,ExitArea::Anywhere,ExitArea::GestureOnly})
+    for (bool timerFirst:{false,true}) for (bool swipe:{false,true}) for (bool light:{false,true})
+    for (int delay:{100,1000,5000}) for (int offset:{0,1,7,10}) for (bool lost:{false,true}) {
+        Settings settings;
+        settings.exitArea=mode;
+        settings.holdMs=delay;
+        settings.light=light;
+        settings.swipeToActivate=swipe;
+        CHECK(settings.valid());
+        Device dev;
+        Capture pad(dev,settings);
+        auto enable=[&](int at) {
+            CHECK(pad.frame(3800,100,true,false,at));
+            if (swipe) CHECK(pad.frame(3440,460,true,false,at+delay));
+            CHECK(pad.frame(0,0,false,false,at+delay+50));
+            CHECK(pad.active());
+        };
+        enable(0);
+        const auto due=delay+50+settings.idleSec*1000;
+        const auto at=due+offset;
+        if (timerFirst) CHECK(pad.tick(due));
+        const auto grabs=dev.grabs.size();
+        CHECK(pad.frame(3640,230,true,false,at));
+        CHECK(pad.tick(at));
+        CHECK(pad.frame(3800,100,true,false,at+50));
+        CHECK(pad.tick(at+delay+50));
+        if (swipe) CHECK(pad.frame(3440,460,true,false,at+delay+55));
+        CHECK(dev.grabs.size()==grabs && pad.waitMs(at+delay+55,at+delay+55)>0);
+        if (lost) CHECK(pad.tick(at+delay+10060) && !pad.active());
+        const auto released=at+delay+(lost ? 10100 : 100);
+        CHECK(pad.frame(0,0,false,false,released));
+        CHECK(!pad.active() && dev.keys.empty() && dev.grabs.size()==2);
+        if (light) CHECK(dev.lights.size()==4 && dev.lights.back()[3]==0);
+        else CHECK(dev.lights.empty());
+        enable(released+200);
+        CHECK(pad.stop());
+    }
+}
 int main() {
+    checkIdleBoundary();
     Settings s;
     for (bool timerFirst:{false,true}) for (int offset:{-1,0,1,7}) {
         if (timerFirst && offset<0) continue;
