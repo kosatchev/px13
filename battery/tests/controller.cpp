@@ -52,6 +52,26 @@ struct ConcurrentWrite : Fake {
     void prepareFull() {Fake::prepareFull(); now=external;}
 };
 int main(){
+    // An import retry can outlive the caller's timeout. Its eventual
+    // acknowledgement must not satisfy the next request.
+    {
+        char path[]="sync-ticket.XXXXXX";
+        const int fd=mkstemp(path);
+        CHECK(fd>=0 && unlink(path)==0);
+        CHECK(SyncTicket::issue(fd));
+        auto expired=SyncTicket::read(fd);
+        for (bool continuous:{false,true}) {
+            CHECK(SyncTicket::issue(fd));
+            const auto current=SyncTicket::read(fd);
+            CHECK(current && current!=expired);
+            SyncTicket::acknowledge(fd,expired,!continuous);
+            CHECK(lseek(fd,0,SEEK_END)==SyncTicket::pending);
+            SyncTicket::acknowledge(fd,current,continuous);
+            CHECK(lseek(fd,0,SEEK_END)==(continuous ? SyncTicket::confirmed : SyncTicket::gap));
+            expired=current;
+        }
+        CHECK(close(fd)==0);
+    }
     for (bool resume:{false,true}) for (int delay:{0,3,40,41}) {
         Fake bat;
         bat.saved={true,80};

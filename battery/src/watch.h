@@ -27,6 +27,7 @@ class Watch {
     bool (*aligned)();
     bool continuous=false;
     int syncFile=-1,syncWatch=-1;
+    SyncTicket::Id waiting=0;
     std::optional<WriteNotice> pending;
     sd_event_source *importRetry=nullptr;
     unsigned failures=0;
@@ -174,6 +175,14 @@ class Watch {
         std::cout<<"BAT0 watch ready"<<std::endl;
         report("op=watch stage=ready");
     }
+    void acknowledge() {
+        if (!waiting || pending || threshold<0) return;
+        if (!continuous) continuous=aligned();
+        if (!continuous) report("op=watch stage=conflict action=skip-watch-gap");
+        Lock lock;
+        SyncTicket::acknowledge(syncFile,waiting,continuous);
+        waiting=0;
+    }
     void adopt() {
         importRetry=sd_event_source_unref(importRetry);
         if (!pending) return;
@@ -189,13 +198,14 @@ class Watch {
         check(sd_event_add_time_relative(loop,&importRetry,CLOCK_MONOTONIC,delays[failures++],10000,
             [](sd_event_source *,uint64_t,void *ctx) {
                 auto &w=*static_cast<Watch *>(ctx);
-                try { w.adopt(); } catch (...) { sd_event_exit(w.loop,1); }
+                try { w.adopt(); w.acknowledge(); } catch (...) { sd_event_exit(w.loop,1); }
                 return 0;
             },this));
     }
     void receive() {
         std::vector<char> buffer;
         ssize_t n;
+        SyncTicket::Id ticket;
         {
             // Snapshot all queued records under the helper's lock. A fixed
             // buffer can split a guarded write from its completion marker.
@@ -207,6 +217,7 @@ class Watch {
             buffer.resize(bytes);
             n=read(fd,buffer.data(),buffer.size());
             if (n<0 && (errno==EINTR || errno==EAGAIN)) return;
+            ticket=SyncTicket::read(syncFile);
         }
         require(n>0,"Ошибка чтения событий BAT0");
         bool modified=false,detached=false,settings=false,barrier=false;
@@ -239,29 +250,23 @@ class Watch {
             pos+=sizeof(inotify_event)+event->len;
         }
         if (settings) configure();
+        if (barrier && threshold>=0) waiting=ticket;
         if (detached) {
+            waiting=0;
             importRetry=sd_event_source_unref(importRetry);
             pending.reset();
             inotify_rm_watch(fd,threshold);
             report("op=watch stage=detached");
             attach();
-        } else if (modified) {
-            // Only the latest value can still be read from BAT0.
-            pending.emplace().superseded=laterWrite;
+        } else if (modified || (barrier && pending)) {
+            // A new helper waits for one second. Give it a fresh quick
+            // retry even if this notice was already on a longer backoff.
+            if (modified) pending.emplace().superseded=laterWrite;
             failures=0;
             adopt();
-            sample("threshold-write");
+            if (modified) sample("threshold-write");
         }
-        // Once the timed retries are spent, a wake request can retry the
-        // outstanding write even if no further BAT0 event arrives.
-        if (barrier && !modified && pending && threshold>=0) adopt();
-        // Acknowledge only after prior BAT0 events on this same inotify queue.
-        // Our descriptor stays open, so truncation does not signal CLOSE_WRITE.
-        if (barrier && !pending && threshold>=0 && !detached) {
-            if (!continuous) continuous=aligned();
-            if (!continuous) report("op=watch stage=conflict action=skip-watch-gap");
-            require(ftruncate(syncFile,continuous ? 0 : 1)==0,"Ошибка подтверждения синхронизации BAT0");
-        }
+        acknowledge();
     }
 public:
     Watch(ImportResult (*adopt)(WriteNotice &),bool (*matches)()):import(adopt),aligned(matches) {}

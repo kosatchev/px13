@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "control.h"
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <fcntl.h>
@@ -40,6 +41,29 @@ struct Lock {
     ~Lock() {close(fd);}
     Lock(const Lock &)=delete;
     Lock &operator=(const Lock &)=delete;
+};
+
+// Keep a sequence number in the private sync file across acknowledgements.
+// The helper polls its length so that it never emits a read-only CLOSE
+// (reserved for write completion). The controller lock serializes issuing
+// a ticket, taking the inotify snapshot and acknowledging that same ticket.
+struct SyncTicket {
+    using Id=std::uint64_t;
+    static constexpr off_t pending=sizeof(Id), confirmed=pending+1, gap=pending+2;
+    static Id read(int fd) {
+        Id id=0;
+        const auto n=pread(fd,&id,sizeof(id),0);
+        require(n>=0,"Ошибка чтения номера запроса BAT0");
+        return n==sizeof(id) ? id : 0;
+    }
+    static bool issue(int fd) {
+        const Id id=read(fd)+1;
+        return id && ftruncate(fd,pending)==0 && pwrite(fd,&id,sizeof(id),0)==sizeof(id);
+    }
+    static void acknowledge(int fd,Id id,bool continuous) {
+        if (id && read(fd)==id)
+            require(ftruncate(fd,continuous ? confirmed : gap)==0,"Ошибка подтверждения синхронизации BAT0");
+    }
 };
 
 inline std::string readLine(const fs::path &path) {

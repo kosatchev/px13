@@ -28,19 +28,23 @@ void audit(const char *format,...) {
 // write. A timeout is a reason to skip restoration, never to guess its author.
 enum class Sync { confirmed, gap, timeout };
 Sync flushWrites() {
-    int fd=open(syncPath.c_str(),O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
-    if (fd<0) return errno==ENOENT ? Sync::gap : Sync::timeout;
-    if (flock(fd,LOCK_EX|LOCK_NB)==0) {
-        close(fd);
-        return Sync::gap; // No running observer.
+    {
+        Lock lock;
+        int fd=open(syncPath.c_str(),O_RDWR|O_CLOEXEC|O_NOFOLLOW);
+        if (fd<0) return errno==ENOENT ? Sync::gap : Sync::timeout;
+        if (flock(fd,LOCK_EX|LOCK_NB)==0) {
+            close(fd);
+            return Sync::gap; // No running observer.
+        }
+        const bool sent=errno==EWOULDBLOCK && SyncTicket::issue(fd);
+        if (close(fd)!=0 || !sent) return Sync::timeout;
     }
-    // Two bytes pending, one byte acknowledged with a gap, zero aligned.
-    const bool sent=errno==EWOULDBLOCK && write(fd,"??",2)==2;
-    if (close(fd)!=0 || !sent) return Sync::timeout;
     for (int i=0;i<100;++i) {
         struct stat st{};
-        if (lstat(syncPath.c_str(),&st)==0 && S_ISREG(st.st_mode) && st.st_size<2)
-            return st.st_size==0 ? Sync::confirmed : Sync::gap;
+        if (lstat(syncPath.c_str(),&st)==0 && S_ISREG(st.st_mode)) {
+            if (st.st_size==SyncTicket::confirmed) return Sync::confirmed;
+            if (st.st_size==SyncTicket::gap) return Sync::gap;
+        }
         usleep(10000);
     }
     return Sync::timeout;

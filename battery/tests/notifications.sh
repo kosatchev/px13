@@ -26,6 +26,52 @@ run_case() (
         exit 1
     }
     await_line 'watch ready' watch.log
+    if [[ $timing == retry || $timing == retry-late ]]; then
+        # Send the flush either with the write or while a retry is
+        # already pending. Only the timer will see the device recover.
+        if [[ $timing == retry-late ]]; then
+            echo 0 >BAT0/present
+            echo 80 1<>"$limit"
+            await_line 'stage=error' watch.log
+        fi
+        kill -STOP "$watcher"
+        echo 1 >BAT0/present
+        if [[ $goal == 90 ]]; then
+            if [[ $timing == retry ]]; then echo 80 1<>"$limit"; fi
+            args=(save 'on 90' 'on 80' 80)
+        else
+            echo 85 1<>"$limit"
+            args=(resume)
+        fi
+        "$ctl" "${args[@]}" >attempt.log 2>&1 &
+        helper=$!
+        for i in {1..50}; do
+            if [[ -s test.lock.sync ]]; then break; fi
+            sleep .01
+        done
+        test -s test.lock.sync
+        echo 0 >BAT0/present
+        kill -CONT "$watcher"
+        if [[ $timing == retry-late ]]; then
+            for i in {1..50}; do
+                if (( $(grep -c stage=error watch.log) >= 2 )); then break; fi
+                sleep .01
+            done
+            test "$(grep -c stage=error watch.log)" -ge 2
+        else
+            await_line 'stage=error' watch.log
+        fi
+        echo 1 >BAT0/present
+        wait "$helper"
+        if [[ $goal == 90 ]]; then
+            test "$(<"$limit")" = 90
+            grep -qx 'on 90' config/battery.conf
+        else
+            grep -q 'stage=restore' attempt.log
+            grep -qx 'on 85' config/battery.conf
+        fi
+        return
+    fi
     if [[ $timing == earlier ]]; then
         # Replay an independent write of the old value just before our
         # unconfirmed write. A queue longer than 4 KiB must stay ordered.
@@ -114,7 +160,8 @@ run_case() (
     test "$(<"$limit")" = "$goal"
     test ! -e temporary-full && test ! -e temporary-full.pending && test ! -e temporary-full.save
 )
-for timing in earlier batch close early late different duplicate single exhausted; do
+run_case 90 retry-late
+for timing in retry earlier batch close early late different duplicate single exhausted; do
     for goal in 90 100; do
         echo "BAT0 goal=$goal timing=$timing"
         run_case "$goal" "$timing"
