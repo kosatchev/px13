@@ -63,6 +63,24 @@ static void checkIdleBoundary() {
 int main() {
     checkIdleBoundary();
     Settings s;
+    for (bool active:{false,true}) for (bool extra:{false,true}) {
+        Device dev;
+        Capture pad(dev,s);
+        if (active) activate(pad);
+        CHECK(pad.frame(500,500,true,extra,1500));
+        CHECK(pad.waitMs(11499,11499)==1);
+        CHECK(pad.tick(11500) && !pad.active());
+        const auto grabs=dev.grabs.size();
+        // A missing lift must not leave the idle worker on its 500 ms poll.
+        for (int t:{11500,41500,71500}) {
+            CHECK(pad.waitMs(t,t)==30000 && pad.tick(t+30000));
+        }
+        CHECK(pad.frame(3800,100,true,false,102000));
+        CHECK(pad.tick(103010) && pad.frame(3800,100,false,false,103020));
+        CHECK(!pad.active() && dev.keys.empty() && dev.grabs.size()==grabs);
+        activate(pad,104000);
+        CHECK(pad.stop());
+    }
     for (bool timerFirst:{false,true}) for (int offset:{-1,0,1,7}) {
         if (timerFirst && offset<0) continue;
         Device dev;

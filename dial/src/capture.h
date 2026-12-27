@@ -33,7 +33,7 @@ class Capture {
         if (!down && !discarding) {
             if (grabbed) t.idle=dial.idleDeadline();
         } else {
-            if (grabbed || !discarding) t.release=lastFrame+10000;
+            if (grabbed || down) t.release=lastFrame+10000;
             if (!discarding) t.light=dial.lightDeadline(output.illuminated());
         }
         return t;
@@ -77,6 +77,9 @@ public:
         const auto t=timers();
         if (t.menu && !expireMenu(ms)) return false;
         if (t.release && ms>=*t.release) {
+            // End the fast session checks even if no lift ever arrives.
+            // Still ignore the rest of this stroke until an actual lift.
+            down=false;
             discarding=true;
             return stop();
         }
