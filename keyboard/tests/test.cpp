@@ -171,6 +171,43 @@ int main(int argc, char **argv) {
         box->setValue(12);
         module->save();
         wait();
+        // A duplicate must block the global Apply shortcut and a click
+        // after focus loss, including a pending logging change.
+        for (bool blur:{false,true}) {
+            add->click();
+            CHECK(box->value()==13 && list->count()==4);
+            logging->click();
+            box->setFocus();
+            box->selectAll();
+            for (auto digit:QString("67")) {
+                QKeyEvent key(QEvent::KeyPress,digit.unicode(),Qt::NoModifier,QString(digit));
+                QApplication::sendEvent(box,&key);
+            }
+            if (blur) box->clearFocus();
+            module->save();
+            trial->click();
+            module->save();
+            CHECK(module->needsSave() && trial->isEnabled() && logging->isEnabled());
+            CHECK(box->value()==67 && !add->isEnabled() && !list->isEnabled());
+            CHECK(read("led/px13_steps")=="12,67,100" && QFile::exists(marker));
+            CHECK(read("state/profile")=="12,67,100\n12\n");
+            if (!blur) {
+                module->load();
+                CHECK(!module->needsSave() && list->isEnabled() && add->isEnabled());
+                continue;
+            }
+            box->setValue(14);
+            CHECK(list->isEnabled() && add->isEnabled());
+            module->save();
+            wait();
+            CHECK(read("state/profile")=="12,14,67,100\n14\n" && !QFile::exists(marker));
+            remove->click();
+            list->setCurrentRow(0);
+            logging->click();
+            module->save();
+            wait();
+            CHECK(read("state/profile")=="12,67,100\n12\n" && QFile::exists(marker));
+        }
         // A second editor added 50% while this page was still open.
         auto replaceFile=[](const char *name,const QByteArray &data) {
             QFile f(name);
@@ -289,7 +326,9 @@ int main(int argc, char **argv) {
     add->click();
     CHECK(list->count()==4 && box->value()==2);
     box->setValue(67);
-    CHECK(box->value()==2 && list->count()==4);
+    CHECK(box->value()==67 && list->currentItem()->text()=="2%" && list->count()==4);
+    module->save();
+    CHECK(module->needsSave() && !conf.exists());
     box->setValue(78);
     CHECK(list->currentRow()==2 && !conf.exists());
     module->save();

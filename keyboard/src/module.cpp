@@ -191,8 +191,11 @@ class Q_DECL_HIDDEN KeyboardModule final : public px13::SettingsModule {
 #endif
     }
 #endif
+    // A duplicate stays visible in the editor while the list keeps its
+    // last valid value. Losing focus must not silently accept that value.
+    bool duplicate() const { return !draft.factory && percent->value()!=draft.selected; }
     void updateSaveState() {
-        const bool editing=!draft.factory && percent->editing();
+        const bool editing=!draft.factory && (percent->editing() || duplicate());
         updateState(editing || draft!=saved || forceSteps,!editing && draft==Presets{} && (!mismatch || forceSteps));
     }
     void refresh() {
@@ -204,6 +207,7 @@ class Q_DECL_HIDDEN KeyboardModule final : public px13::SettingsModule {
         QSignalBlocker toggle(custom);
         custom->setChecked(!draft.factory);
         percent->setVisible(!draft.factory);
+        list->setEnabled(true);
         caption->setText(QString("%1 · код %2 из 255").arg(draft.label(n)).arg(draft.code(n)));
         add->setEnabled(!draft.factory && draft.values.size()<100);
         remove->setEnabled(!draft.factory && draft.values.size()>1);
@@ -236,22 +240,34 @@ class Q_DECL_HIDDEN KeyboardModule final : public px13::SettingsModule {
     }
     void removeLevel() {
         if (draft.values.size()<=1) return;
+        status->clear();
         int row=list->currentRow();
         draft.values.removeAt(row);
         draft.selected=draft.values.value(row,draft.values.last());
         rebuild();
     }
     void editLevel(int n) {
-        if (n==draft.selected) return;
-        if (draft.values.contains(n)) {
-            refresh();
+        if (n!=draft.selected && draft.values.contains(n)) {
+            list->setEnabled(false);
+            add->setEnabled(false);
+            caption->setText("Уровень занят");
             status->setText(QString("Уровень %1% уже есть в списке. Выберите другое значение.").arg(n));
+            updateSaveState();
             return;
         }
         status->clear();
+        if (n==draft.selected) {refresh();return;}
         draft.values[list->currentRow()]=n;
         draft.selected=n;
         rebuild();
+    }
+    bool acceptLevel() {
+        if (draft.factory) return true;
+        if (!percent->commitText()) {
+            status->setText("Введите яркость от 1 до 100%.");
+            return false;
+        }
+        return !duplicate();
     }
     void beginRequest() {
         beginOperation();
@@ -266,7 +282,7 @@ class Q_DECL_HIDDEN KeyboardModule final : public px13::SettingsModule {
         status->setText(message);
     }
     void startTrial() {
-        if (busy()) return;
+        if (busy() || !acceptLevel()) return;
         const int n=draft.selected;
         if (codeFor(n)<0 || !QFileInfo(helper).isExecutable()) {
             eventLog("Проба подсветки недоступна",true);
@@ -514,10 +530,7 @@ public:
         rebuild();
     }
     void writeSettings() override {
-        if (!draft.factory && !percent->commitText()) {
-            status->setText("Введите яркость от 1 до 100%.");
-            return;
-        }
+        if (!acceptLevel()) return;
         if (draft==saved && !forceSteps) {journal->saveUser(); refresh(); return;}
 #ifdef PX13_SYSTEM
         if (oversize && (!forceSteps || expectedDisk.isEmpty())) {
