@@ -148,4 +148,53 @@ int main(int argc,char **argv) {
     CHECK(text->text().endsWith("100%") && battery::readLine(file)=="off 85");
     m->defaults();
     CHECK(m->representsDefaults());
+    // An explicit Defaults request must survive subsequent samples even
+    // if it matches the original baseline. Only Reset follows the other writer.
+    for (bool sampled:{false,true}) for (bool keepMine:{false,true}) {
+        battery::saveConfig(file,{});
+        m->load();
+        on->click();
+        box->setValue(93);
+        battery::saveConfig(file,{true,85});
+        if (sampled) sample();
+        if (keepMine) {
+            box->setFocus();
+            app.processEvents();
+            CHECK(box->hasFocus());
+        }
+        m->defaults();
+        sample();
+        CHECK(!on->isChecked() && box->value()==80 && m->representsDefaults());
+        CHECK(keep->isVisible() && m->needsSave());
+        diag->click();
+        m->save();
+        CHECK(!QFile::exists(marker) && battery::readLine(file)=="on 85");
+        diag->click();
+        battery::saveConfig(file,{true,87});
+        sample();
+        CHECK(keep->isVisible() && m->needsSave() && m->representsDefaults());
+        if (keepMine) {
+            keep->click();
+            CHECK(!keep->isVisible() && m->needsSave());
+            m->save();
+            CHECK(!m->needsSave() && battery::readLine(file)=="off 80");
+        } else {
+            m->load();
+            CHECK(!keep->isVisible() && !m->needsSave() && box->value()==87 && on->isChecked());
+        }
+    }
+    // Reverting an ordinary edit is still a cancellation.
+    battery::saveConfig(file,{true,80});
+    m->load();
+    box->setValue(93);
+    battery::saveConfig(file,{true,85});
+    sample();
+    box->setValue(80);
+    CHECK(!keep->isVisible() && box->value()==85 && !m->needsSave());
+    // A concurrent writer and Defaults can also converge without a write.
+    box->setValue(93);
+    battery::saveConfig(file,{});
+    sample();
+    m->defaults();
+    CHECK(m->representsDefaults() && !m->needsSave() && !keep->isVisible());
 }

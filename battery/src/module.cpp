@@ -95,7 +95,8 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
 #else
     Device device;
 #endif
-    // The profile on disk may change while this draft is being edited.
+    // saved authorizes the next write. observed is the latest profile on
+    // disk and determines whether the visible draft still needs saving.
     Config saved,draft,observed;
     QCheckBox *enabled;
     QButtonGroup *levels;
@@ -108,14 +109,20 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
     bool valid=true,temporary=false;
     int current=-1;
 
-    bool edited() const { return draft!=saved || limit->editing(); }
-    void refresh() {
-        // A cancelled, incomplete spin-box edit reverts to the old value.
-        // With no remaining edits, display the latest profile immediately.
-        if (valid && observed!=saved && !limit->editing() && (draft==saved || draft==observed)) {
+    bool edited() const { return draft!=observed || limit->editing(); }
+    void reconcile(bool follow) {
+        if (valid && observed!=saved && !limit->editing() && (follow || draft==observed)) {
             saved=observed;
             setDraft(saved);
         }
+    }
+    void fieldChanged() {
+        // Returning a field to its baseline cancels the edit. Defaults
+        // is a separate, explicit choice even when equal to that baseline.
+        reconcile(draft==saved);
+        refresh();
+    }
+    void refresh() {
         const bool conflict=valid && observed!=saved;
         keep->setVisible(conflict);
         keep->setEnabled(conflict && !busy());
@@ -154,21 +161,24 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         else hint->setText("Изменения из KDE сохраняются для следующих загрузок. Кнопка «100% до перезагрузки» действует временно.");
         updateState(edited(),!limit->editing() && draft==Config{});
     }
-    void sample() {
-        if (!busy()) {
-            try {
-                const auto latest=device.load();
-                if (!valid || latest!=observed) {
-                    observed=latest;
-                    valid=true;
-                    if (edited()) result->clear();
-                    else result->setText("Порог обновлён из системных настроек.");
-                }
-            } catch (const std::exception &e) {
-                valid=false;
-                result->setText(QString::fromUtf8(e.what()));
+    void sampleProfile() {
+        try {
+            const auto latest=device.load();
+            if (!valid || latest!=observed) {
+                const bool follow=!edited();
+                observed=latest;
+                valid=true;
+                reconcile(follow);
+                if (edited()) result->clear();
+                else result->setText("Порог обновлён из системных настроек.");
             }
+        } catch (const std::exception &e) {
+            valid=false;
+            result->setText(QString::fromUtf8(e.what()));
         }
+    }
+    void sample() {
+        if (!busy()) sampleProfile();
         int level=-1;
         QString state;
         current=-1;
@@ -357,14 +367,14 @@ public:
         journal=new px13::JournalPanel("battery","Заряд батареи",true,localMarker);
         layout->addWidget(journal);
         journal->changed=[this]{result->clear();refresh();};
-        limit->onEdit(this,[this]{refresh();});
+        limit->onEdit(this,[this]{fieldChanged();});
         layout->addStretch();
-        connect(enabled,&QCheckBox::clicked,this,[this](bool on){draft.enabled=on;result->clear();refresh();});
+        connect(enabled,&QCheckBox::clicked,this,[this](bool on){draft.enabled=on;result->clear();fieldChanged();});
         connect(levels,&QButtonGroup::idClicked,limit,&QSpinBox::setValue);
         connect(limit,&QSpinBox::valueChanged,this,[this](int n){
             result->clear();
             setDraft({draft.enabled,n});
-            refresh();
+            fieldChanged();
         });
         connect(keep,&QPushButton::clicked,this,[this]{
             saved=observed;
@@ -392,7 +402,15 @@ public:
         sample();
     }
     void defaultSettings() override {
-        if (valid) setDraft({});
+        sampleProfile();
+        // Disabling a focused editor emits editingFinished synchronously.
+        // Keep that programmatic focus change inside the Defaults action.
+        const QSignalBlocker block(limit);
+        if (valid) {
+            result->clear();
+            setDraft({});
+            reconcile(false);
+        }
         refresh();
     }
     void writeSettings() override {
@@ -400,7 +418,7 @@ public:
             result->setText("Введите порог от 50 до 100%.");
             return;
         }
-        if (draft!=saved || journal->dirty()) request("save");
+        if (saved==observed && (draft!=saved || journal->dirty())) request("save");
     }
 };
 K_PLUGIN_CLASS_WITH_JSON(BatteryModule,"metadata.json")
