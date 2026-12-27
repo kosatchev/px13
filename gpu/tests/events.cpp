@@ -9,12 +9,14 @@
 std::atomic<bool> battery=false,conflict=false;
 std::atomic<int> selected=1;
 std::atomic<int> preparingForSleep=0;
+std::atomic<int> sleepReads=0;
 enum class Api { current, unknownProperty, invalidArgs, denied, unavailable };
 std::atomic<Api> api=Api::current;
 std::atomic<int> legacyReads=0;
 std::atomic<int> editDuringPowerQuery=-1;
 int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *out,void*,sd_bus_error *error) {
     if (!strcmp(name,"PreparingForSleep")) {
+        ++sleepReads;
         int preparing=preparingForSleep;
         if (preparing<0) return sd_bus_error_set_const(error,SD_BUS_ERROR_FAILED,"Unavailable");
         return sd_bus_message_append(out,"b",preparing);
@@ -83,11 +85,11 @@ static void checkTransitions(Daemon<Fake> &d) {
                 CHECK(sd_event_run(d.loop,1000000)>0);
             }
             verify(to);
-            d.sleeping=true;
-            d.refresh();
+            preparingForSleep=1;
+            d.checkSleep();
             CHECK(d.dev.s==stock && d.inhibitor<0);
-            d.sleeping=false;
-            d.refresh();
+            preparingForSleep=0;
+            d.checkSleep();
             verify(to);
             d.dev.ac=!d.dev.ac; // AC0 changes before UPower.
             d.refresh();
@@ -327,11 +329,11 @@ int main() {
     CHECK(d.dev.s.high==1500);
     d.refresh();
     CHECK(d.dev.s.high==1500);
-    d.sleeping=true;
-    d.refresh();
+    preparingForSleep=1;
+    d.checkSleep();
     CHECK(d.dev.s==stock);
-    d.sleeping=false;
-    d.refresh();
+    preparingForSleep=0;
+    d.checkSleep();
     CHECK(d.dev.s.high==1500);
     battery=true;
     d.refresh();
@@ -387,6 +389,36 @@ int main() {
         check(sd_bus_message_rewind(sig.p,true));
         Daemon<Fake>::owner(sig.p,&d,nullptr);
     };
+    // Either edge can be lost. Power events can confirm the end of a
+    // known sleep, but cannot override a missing owner or a pending probe.
+    for (bool restart:{false,true}) {
+        d.apply("trial","1850");
+        preparingForSleep=1;
+        if (restart) loginOwner(":1.2",":1.3");
+        else sleepSignal(true);
+        const auto count=d.dev.writes;
+        profileSignal("ActiveProfile");
+        CHECK(d.sleeping && !d.trial && !d.timer && d.dev.s==stock && d.dev.writes==count);
+        preparingForSleep=0;
+        profileSignal("Unrelated");
+        CHECK(d.sleeping);
+        profileSignal("ActiveProfile");
+        CHECK(!d.sleeping && d.dev.s.high==1500 && !d.trial && !d.sleepProbe);
+        const int reads=sleepReads;
+        d.refresh();
+        CHECK(sleepReads==reads);
+    }
+    loginOwner(":1.2","");
+    const int reads=sleepReads;
+    d.refresh();
+    CHECK(d.sleeping && d.dev.s==stock && sleepReads==reads);
+    preparingForSleep=-1;
+    loginOwner("",":1.3");
+    preparingForSleep=0;
+    d.refresh();
+    CHECK(d.sleeping && d.sleepProbe && sleepReads==reads+1);
+    fire(d.sleepProbe);
+    CHECK(!d.sleeping && d.dev.s.high==1500);
     // The start signal can predate our subscription. Exercise the initial
     // property read, split/direct owner changes and a temporary read error.
     for (int path:{0,1,2,3}) {

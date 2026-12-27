@@ -96,7 +96,7 @@ template<class Hardware> struct Daemon {
     int trial=0, inhibitor=-1;
     Input last;
     std::optional<GpuStatus> published,paused;
-    bool sleeping=false;
+    bool sleeping=false,loginMissing=false;
     void uninhibit() {
         if (inhibitor>=0) close(inhibitor);
         inhibitor=-1;
@@ -230,10 +230,7 @@ template<class Hardware> struct Daemon {
     };
     // Read power policy and expire stale trials before any GPU write.
     Plan selectProfile(std::optional<bool> trialAC) {
-        if (sleeping) {
-            require(!trialAC.has_value(),"Проба недоступна при переходе в сон");
-            return {"Сон · управление приостановлено"};
-        }
+        require(!sleeping,"Управление GPU приостановлено до пробуждения");
         if (!settings.mains.enabled && !settings.battery.enabled && !trial)
             return {"Управление выключено"};
         const bool ac=dev.online();
@@ -264,8 +261,8 @@ template<class Hardware> struct Daemon {
             require(dev.load().has_value(),"Источник питания изменился");
         } else stop();
         // Catch an edit during the transaction before reporting success.
-        if (!request && !sleeping && !currentProfile()) return {};
-        return GpuStatus{sleeping ? GpuState::sleeping : GpuState::ready,plan.status};
+        if (!request && !currentProfile()) return {};
+        return GpuStatus{GpuState::ready,plan.status};
     }
     void pauseForConflict() {
         cancel();
@@ -287,17 +284,16 @@ template<class Hardware> struct Daemon {
         return false;
     }
     void refresh() noexcept {
-        if (sleeping && probeAttempts && !sleepProbe) {
-            checkSleep();
+        // A confirmed sleep can lose its wake signal too. Only logind
+        // can lift this gate. Never bypass an outstanding probe's delay.
+        if (sleeping) {
+            if (!loginMissing && !sleepProbe) checkSleep();
             return;
         }
-        if (retry || (sleeping && recovery!=Recovery::none)) return;
-        if (paused) {
-            if (!sleeping) report(*paused);
-            return;
-        }
+        if (retry) return;
+        if (paused) { report(*paused); return; }
         try {
-            if (!sleeping && !currentProfile()) return;
+            if (!currentProfile()) return;
             if (auto status=sync()) {
                 clearRetry();
                 report(*status);
@@ -305,7 +301,7 @@ template<class Hardware> struct Daemon {
         }
         catch (const OwnershipLost &e) { lost(e); }
         catch (const TransientWrite &e) {
-            const bool canRestore=!sleeping && target(settings,last)!=0;
+            const bool canRestore=target(settings,last)!=0;
             fault(e.what(),canRestore ? Failure::reapply : Failure::stop);
         }
         catch (const std::exception &e) { fault(e.what()); }
@@ -481,20 +477,20 @@ template<class Hardware> struct Daemon {
         const char *name,*old,*next;
         if (sd_bus_message_read(msg,"sss",&name,&old,&next)<=0) return 0;
         if (!strcmp(name,login)) {
+            d.loginMissing=!*next;
             d.cancelSleepProbe();
             if (*old) d.suspendControl("Ожидание службы logind");
             if (*next) d.checkSleep();
             return 0;
         }
-        if (d.sleeping) return 0;
-        if (*old && !d.paused) d.fault("Сервис питания перезапущен");
+        if (*old && !d.sleeping && !d.paused) d.fault("Сервис питания перезапущен");
         if (*next) d.refresh();
         return 0;
     }
     static int sleepEvent(sd_bus_message *msg,void *ctx,sd_bus_error *) {
         auto &d=*static_cast<Daemon*>(ctx);
         int going;
-        if (sd_bus_message_read(msg,"b",&going)<=0) return 0;
+        if (d.loginMissing || sd_bus_message_read(msg,"b",&going)<=0) return 0;
         d.cancelSleepProbe();
         if (going) d.suspendControl("Сон · управление приостановлено");
         else if (d.sleeping) d.wake();
