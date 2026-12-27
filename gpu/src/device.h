@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "control.h"
+#include "status.h"
 #include "../../common/Power.h"
 #include <charconv>
 #include <cerrno>
@@ -20,7 +21,6 @@ inline constexpr char statusPath[]="test-status";
 inline const fs::path configFile="/etc/px13/gpu.conf";
 inline constexpr char statusPath[]="/run/px13-gpu/status";
 #endif
-inline constexpr char profileConflict[]="Сохранённый профиль GPU изменён извне. Автоматика приостановлена. Перечитайте и примените настройки.";
 inline const fs::path journal="/run/px13-gpu/transaction";
 inline std::string readText(const fs::path &path) {
     std::ifstream f(path);

@@ -40,8 +40,8 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
     } mains,battery;
     QSpinBox *freq;
     QSlider *slider;
-    QPushButton *trial,*recover;
-    bool conflict=false;
+    QPushButton *trial,*recover,*reset;
+    GpuStatus serviceStatus{GpuState::stopped,{}};
     std::optional<Config> fileProfile;
     QLabel *status,*note,*stats;
     QWidget *panel;
@@ -53,11 +53,14 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
     bool reading=false;
     unsigned generation=0;
     struct Sample {
-        QString status,stats;
+        GpuStatus status;
+        QString stats;
         std::optional<bool> ac;
         std::optional<Config> fileProfile;
     };
     void updateRecovery() {
+        const bool conflict=serviceStatus.state==GpuState::conflict;
+        reset->setEnabled(!busy() && serviceStatus.canApply());
         recover->setVisible(conflict);
         recover->setEnabled(conflict && !busy() && !needsSave());
         recover->setText(fileProfile==saved ? "Применить профиль" : "Перечитать профиль");
@@ -79,13 +82,13 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
     void source(bool ac) {
         trialAC=ac;
         trial->setText(ac ? "Проба от сети на 60 с" : "Проба от батареи на 60 с");
-        trial->setEnabled(!busy() && !conflict);
+        trial->setEnabled(!busy() && serviceStatus.canTrial());
     }
     static Sample sample(Device &device) {
         Sample result;
-        try {result.status=QString::fromStdString(readText(statusPath));}
-        catch (...) {result.status="Служба PX13 GPU недоступна";}
-        if (result.status==profileConflict) {
+        try {result.status=GpuStatus::decode(readText(statusPath));}
+        catch (...) {result.status={GpuState::stopped,"Служба PX13 GPU недоступна"};}
+        if (result.status.state==GpuState::conflict) {
             try {result.fileProfile=config();}
             catch (...) {} // Allow an explicit reload to display the read error.
         }
@@ -129,9 +132,9 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
                 reading=false;
                 if (!ticker.isActive()) return;
                 if (id!=generation) {monitor();return;}
-                status->setText(result.status);
+                serviceStatus=result.status;
+                status->setText(QString::fromStdString(serviceStatus.text));
                 stats->setText(result.stats);
-                conflict=result.status==profileConflict;
                 fileProfile=result.fileProfile;
                 updateRecovery();
                 if (result.ac) source(*result.ac);
@@ -156,7 +159,7 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
                         error="Записанные параметры отличаются от выбранных. Проверьте настройки.";
                     } else {
                         saved=pending;
-                        conflict=false;
+                        serviceStatus.state=GpuState::ready;
                     }
                 } catch (const std::exception &e) {
                     ok=false;
@@ -232,7 +235,7 @@ public:
         recover->setObjectName("recoverProfile");
         layout->addWidget(recover,0,Qt::AlignHCenter);
         connect(recover,&QPushButton::clicked,this,[this]{
-            if (busy() || needsSave() || !conflict) return;
+            if (busy() || needsSave() || serviceStatus.state!=GpuState::conflict) return;
             // Never authorize values that have not been shown to the user.
             if (fileProfile!=saved) load();
             else apply(false);
@@ -291,7 +294,7 @@ public:
         auto *buttons=new QHBoxLayout;
         trial=new QPushButton("Проба на 60 секунд");
         trial->setEnabled(false);
-        auto *reset=new QPushButton("Вернуть штатное управление");
+        reset=new QPushButton("Вернуть штатное управление");
         trial->setObjectName("trial");
         reset->setObjectName("reset");
         buttons->addStretch();

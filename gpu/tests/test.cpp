@@ -8,6 +8,14 @@ template<class F> void reject(F fn) {
     throw std::runtime_error("Ожидался отказ");
 }
 int main(){
+    for (auto [state,code]:GpuStatus::codes) {
+        const GpuStatus status{state,"New message\n"+std::string(code)};
+        CHECK(GpuStatus::decode(status.encode())==status);
+    }
+    CHECK(GpuStatus::decode(profileConflict).state==GpuState::conflict);
+    CHECK(GpuStatus::decode(GpuStatus{GpuState::ready,profileConflict}.encode()).canTrial());
+    for (const char *bad:{"","px13-v1 ready","px13-v1 unknown\nx","px13-v2 ready\nx"})
+        CHECK(!GpuStatus::decode(bad).canApply());
     Config c;
     CHECK(target(c,{true,1,true})==0);
     c.mains.enabled=true;

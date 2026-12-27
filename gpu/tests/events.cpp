@@ -453,6 +453,7 @@ int main() {
         d.refresh();
         CHECK(d.paused && d.dev.s==stock && !d.dev.r);
         const auto conflictStatus=readText(statusPath);
+        CHECK(GpuStatus::decode(conflictStatus).state==GpuState::conflict);
         const int before=d.dev.writes;
         if (step) d.dev.fail=before+3+step;
         const auto tmp=configFile.string()+".new";
@@ -465,6 +466,7 @@ int main() {
         CHECK(!px13::enabledAt(loggingPath) && !d.trial && !d.timer);
         if (step) {
             CHECK(d.retry && d.attempts==1 && d.inhibitor>=0 && d.dev.r);
+            CHECK(GpuStatus::decode(readText(statusPath)).state==GpuState::recovering);
             const int count=d.dev.writes;
             d.refresh();
             CHECK(d.dev.writes==count && d.retry);
@@ -511,7 +513,7 @@ int main() {
         const auto reason=readText(statusPath);
         CHECK(reason.find("Стороннее управление")!=std::string::npos);
         sleepSignal(true);
-        CHECK(d.sleeping && readText(statusPath).starts_with("Сон"));
+        CHECK(d.sleeping && GpuStatus::decode(readText(statusPath)).state==GpuState::sleeping);
         sleepSignal(false);
         CHECK(!d.sleeping && d.paused && readText(statusPath)==reason);
         d.refresh();

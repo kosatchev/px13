@@ -30,7 +30,7 @@ static int request(int argc,char **argv) {
         if (both || logOnly) px13::diagnosticsAt("gpu-logging",px13::loggingMode(arg));
         if (!logOnly) {
             atomicFile(configFile,encode(next));
-            atomicFile(statusPath,"test");
+            atomicFile(statusPath,GpuStatus{GpuState::ready,"test"}.encode());
         }
     } catch (const std::exception &e) {std::cerr<<e.what(); return 1;}
     return 0;
@@ -42,6 +42,7 @@ int main(int argc,char **argv) {
     if (argc!=2) return 2;
     QTemporaryDir tmp;
     require(tmp.isValid() && QDir::setCurrent(tmp.path()),"Test directory");
+    atomicFile(statusPath,GpuStatus{GpuState::ready,"test"}.encode());
     const KPluginMetaData meta(QString::fromLocal8Bit(argv[1]));
     QWidget parent;
     auto open=[&](QWidget &host) {
@@ -151,11 +152,19 @@ int main(int argc,char **argv) {
     require(recover && trial && recover->isHidden(),"Unexpected recovery action");
     newer.mains.caps[1]=1300;
     atomicFile(configFile,encode(newer));
-    atomicFile(statusPath,profileConflict);
+    atomicFile(statusPath,GpuStatus{GpuState::recovering,"Очистка лимита"}.encode());
     const auto requests=readText("requests");
     reopened.show();
     page->show();
+    auto *status=page->findChild<QLabel *>("status");
+    auto *reset=page->findChild<QPushButton *>("reset");
+    require(status && reset && until([&]{return status->text()=="Очистка лимита";}) &&
+            !trial->isEnabled() && !reset->isEnabled() && recover->isHidden(),"Recovery still allows changes");
+    atomicFile(statusPath,GpuStatus{GpuState::conflict,"Profile changed"}.encode());
+    page->hide();
+    page->show();
     require(until([&]{return recover->isVisible();}) && !trial->isEnabled(),"Missing conflict");
+    require(status->text()=="Profile changed" && reset->isEnabled(),"Status protocol leaked into the UI");
     balanced->setCurrentIndex(balanced->findData(1500));
     require(!recover->isEnabled() && module->needsSave(),"Recovery can discard a draft");
     balanced->setCurrentIndex(balanced->findData(1850));

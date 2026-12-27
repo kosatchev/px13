@@ -94,8 +94,8 @@ template<class Hardware> struct Daemon {
     Config settings;
     int trial=0, inhibitor=-1;
     Input last;
-    std::string published,pauseReason;
-    bool sleeping=false,paused=false;
+    std::optional<GpuStatus> published,paused;
+    bool sleeping=false;
     void uninhibit() {
         if (inhibitor>=0) close(inhibitor);
         inhibitor=-1;
@@ -105,16 +105,15 @@ template<class Hardware> struct Daemon {
         recovery=Recovery::none;
         attempts=0;
     }
-    void pause(std::string reason) {
+    void lost(const OwnershipLost &e) {
         cancel();
         uninhibit();
         clearRetry();
-        paused=true;
-        pauseReason=std::move(reason);
-        report(pauseReason,true);
-    }
-    void lost(const OwnershipLost &e) {
-        pause(std::string(e.what())+". Автоматика приостановлена до применения настроек или пробы.");
+        const bool conflict=paused && paused->state==GpuState::conflict;
+        paused=GpuStatus{conflict ? GpuState::conflict : GpuState::paused,
+            std::string(e.what())+(conflict ? ". Перечитайте и примените профиль GPU." :
+                                  ". Автоматика приостановлена до применения настроек или пробы.")};
+        report(*paused,true);
     }
     ~Daemon() {
         sd_device_monitor_unref(monitor);
@@ -124,13 +123,13 @@ template<class Hardware> struct Daemon {
         sd_bus_flush_close_unref(bus);
         sd_event_unref(loop);
     }
-    void report(std::string text,bool error=false) noexcept {
-        if (error || (published!=text && px13::enabledAt(loggingPath))) std::cerr<<text<<'\n';
+    void report(const GpuStatus &status,bool error=false) noexcept {
+        if (error || (published!=status && px13::enabledAt(loggingPath))) std::cerr<<status.text<<'\n';
         try {
-            if (published==text && fs::exists(statusPath)) return;
-            atomicFile(statusPath,text+"\n");
-            published=std::move(text);
-        } catch (...) { published.clear(); }
+            if (published==status && fs::exists(statusPath)) return;
+            atomicFile(statusPath,status.encode()+"\n");
+            published=status;
+        } catch (...) { published.reset(); }
     }
     void cancel() {
         timer=sd_event_source_unref(timer);
@@ -153,7 +152,7 @@ template<class Hardware> struct Daemon {
             recovery=Recovery::none;
             if (paused) {
                 clearRetry();
-                report(pauseReason);
+                report(*paused);
             } else refresh();
         } catch (const OwnershipLost &e) { lost(e); }
         catch (const std::exception &e) { retryRecovery(e.what(),Recovery::release); }
@@ -163,7 +162,7 @@ template<class Hardware> struct Daemon {
         constexpr unsigned delays[]={1,3,10};
         recovery=step;
         if (retry || sleeping) {
-            report(std::string("Ошибка возврата GPU: ")+reason,true);
+            report({GpuState::recovering,std::string("Ошибка возврата GPU: ")+reason},true);
             return;
         }
         if (attempts<std::size(delays)) {
@@ -173,7 +172,8 @@ template<class Hardware> struct Daemon {
                     static_cast<Daemon*>(ctx)->recover();
                     return 0;
                 },this)>=0) {
-                report(std::string("Ошибка возврата GPU: ")+reason+". Повтор через "+std::to_string(delay)+" с",true);
+                report({GpuState::recovering,std::string("Ошибка возврата GPU: ")+reason+
+                        ". Повтор через "+std::to_string(delay)+" с"},true);
                 return;
             }
         }
@@ -188,7 +188,10 @@ template<class Hardware> struct Daemon {
             control.release(true);
             uninhibit();
             if (action==Failure::reapply) retryRecovery(text,Recovery::profile);
-            else { clearRetry(); report(text,action!=Failure::sleep); }
+            else {
+                clearRetry();
+                report({action==Failure::sleep ? GpuState::sleeping : GpuState::error,text},action!=Failure::sleep);
+            }
         }
         catch (const OwnershipLost &e) { lost(e); }
         catch (const std::exception &e) { retryRecovery(e.what(),Recovery::release); }
@@ -246,7 +249,7 @@ template<class Hardware> struct Daemon {
         return {source+" · "+(trial ? "Проба 60 с · " : "")+labels[in.profile]+" · "+
                 (cap ? std::to_string(cap)+" МГц" : "штатное управление"),cap,ac};
     }
-    std::optional<std::string> sync(std::optional<bool> trialAC=std::nullopt,const std::string *request=nullptr) {
+    std::optional<GpuStatus> sync(std::optional<bool> trialAC=std::nullopt,const std::string *request=nullptr) {
         const auto plan=selectProfile(trialAC);
         if (plan.cap) {
             require(clearDpm(bus),"Служба профилей питания уже управляет GPU через amdgpu_dpm");
@@ -260,7 +263,7 @@ template<class Hardware> struct Daemon {
         } else stop();
         // Catch an edit during the transaction before reporting success.
         if (!request && !sleeping && !currentProfile()) return {};
-        return plan.status;
+        return GpuStatus{sleeping ? GpuState::sleeping : GpuState::ready,plan.status};
     }
     // Only an explicit, version-checked save can replace the cached profile.
     // A trial grants no permission to restore a different one afterwards.
@@ -274,15 +277,14 @@ template<class Hardware> struct Daemon {
             return false;
         }
         cancel();
-        paused=true;
-        pauseReason=profileConflict;
+        paused=GpuStatus{GpuState::conflict,profileConflict};
         recover();
         return false;
     }
     void refresh() noexcept {
         if (retry) return;
         if (paused) {
-            if (!sleeping) report(pauseReason);
+            if (!sleeping) report(*paused);
             return;
         }
         try {
@@ -322,13 +324,12 @@ template<class Hardware> struct Daemon {
             require(valid(cap) && cap && value==std::to_string(cap),"Некорректная проба");
             cancel();
             try {
-                if (!currentProfile()) throw std::runtime_error(pauseReason);
+                if (!currentProfile()) throw std::runtime_error(profileConflict);
                 trial=cap;
                 check(sd_event_add_time_relative(loop,&timer,CLOCK_BOOTTIME,60000000,10000,timeout,this));
                 auto status=sync(cmd=="trial");
-                if (!status) throw std::runtime_error(pauseReason);
-                paused=false;
-                pauseReason.clear();
+                if (!status) throw std::runtime_error(profileConflict);
+                paused.reset();
                 report(*status);
             } catch (const OwnershipLost &e) { lost(e); throw; }
             catch (...) { rollbackRequest(); throw; }
@@ -354,8 +355,7 @@ template<class Hardware> struct Daemon {
             require(status.has_value(),"Профиль GPU изменился");
             checkedSave(request);
             atomicFile(configFile,encode(settings));
-            paused=false;
-            pauseReason.clear();
+            paused.reset();
             report(*status);
             if (px13::enabledAt(loggingPath)) std::cerr<<"event=profile-saved "<<encode(settings);
         } catch (const OwnershipLost &e) {
@@ -479,7 +479,7 @@ template<class Hardware> struct Daemon {
         refresh();
         int rc=sd_event_loop(loop);
         stop(false);
-        report("Служба остановлена");
+        report({GpuState::stopped,"Служба остановлена"});
         return rc ? 1 : 0;
     }
 };
@@ -513,7 +513,7 @@ int main(int argc,char **argv) {
         require(argc==1 || (argc==2 && std::string(argv[1])=="--restore"),"Недопустимый вызов");
         int lock=open("/run/px13-gpu/lock",O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
         require(lock>=0 && !flock(lock,LOCK_EX|LOCK_NB),"Служба уже запущена или нет каталога /run");
-        if (argc==2) { d.stop(false); d.report("Служба остановлена"); return 0; }
+        if (argc==2) { d.stop(false); d.report({GpuState::stopped,"Служба остановлена"}); return 0; }
         return d.run();
     } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }
 }
