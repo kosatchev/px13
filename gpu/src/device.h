@@ -127,6 +127,7 @@ inline fs::path findGpu() {
     require(!found.empty(),"Не найден AMDGPU этого PX13");
     return found;
 }
+struct TransientPower : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Device {
     fs::path path;
     fs::path gpu() {
@@ -137,7 +138,7 @@ struct Device {
     std::string id() {return gpu().filename();}
     bool online() const {
         auto value=px13::acOnline();
-        require(value.has_value(),"Неизвестный источник питания AC0");
+        if (!value) throw TransientPower("Неизвестный источник питания AC0");
         return *value;
     }
     static State stateAt(const fs::path &p) {

@@ -29,17 +29,16 @@ struct Message {
     sd_bus_message *p=nullptr;
     ~Message(){sd_bus_message_unref(p);}
 };
-struct PowerTimeout : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Error {
     sd_bus_error e=SD_BUS_ERROR_NULL;
     ~Error(){sd_bus_error_free(&e);}
-    // Only transport timeouts on read-only power properties are retryable.
-    // Access errors and malformed replies retain their original semantics.
-    int powerReply(int rc) const {
+    // Retry transport timeouts only. Access errors and malformed replies
+    // must stop the current recovery even if a previous attempt timed out.
+    int powerReply(int rc,const char *timeoutMessage="Служба питания не ответила вовремя") const {
         if (rc<0 && (rc==-ETIMEDOUT || sd_bus_error_has_name(&e,SD_BUS_ERROR_NO_REPLY) ||
                      sd_bus_error_has_name(&e,SD_BUS_ERROR_TIMEOUT) ||
                      sd_bus_error_has_name(&e,SD_BUS_ERROR_TIMED_OUT)))
-            throw PowerTimeout("Служба питания не ответила вовремя");
+            throw TransientPower(timeoutMessage);
         return rc;
     }
 };
@@ -222,8 +221,12 @@ template<class Hardware> struct Daemon {
     void inhibit() {
         if (inhibitor>=0) return;
         Message reply;
-        check(sd_bus_call_method(bus,login,loginPath,manager,"Inhibit",nullptr,&reply.p,"ssss",
-              "sleep","PX13 GPU","Restore AMDGPU before sleep","delay"));
+        // The inhibitor is held by the returned fd. A timeout gives us
+        // no usable lock, so the next attempt must acquire its own.
+        Error err;
+        const int rc=sd_bus_call_method(bus,login,loginPath,manager,"Inhibit",&err.e,&reply.p,"ssss",
+              "sleep","PX13 GPU","Restore AMDGPU before sleep","delay");
+        check(err.powerReply(rc,"Служба logind не подтвердила задержку сна вовремя"));
         int fd=-1;
         require(check(sd_bus_message_read(reply.p,"h",&fd))>0,"Нет блокировки сна");
         inhibitor=fcntl(fd,F_DUPFD_CLOEXEC,3);
@@ -322,7 +325,7 @@ template<class Hardware> struct Daemon {
             }
         }
         catch (const OwnershipLost &e) { lost(e); }
-        catch (const PowerTimeout &e) { fault(e.what(),Failure::power); }
+        catch (const TransientPower &e) { fault(e.what(),Failure::power); }
         catch (const TransientWrite &e) {
             const bool canRestore=target(settings,last)!=0;
             fault(e.what(),canRestore ? Failure::reapply : Failure::stop);

@@ -15,6 +15,7 @@ std::atomic<Api> api=Api::current;
 std::atomic<int> legacyReads=0;
 std::atomic<int> editDuringPowerQuery=-1;
 std::atomic<const char *> timeoutProperty=nullptr;
+std::atomic<const char *> inhibitError=nullptr;
 int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *out,void*,sd_bus_error *error) {
     if (const char *key=timeoutProperty.load(); key && !strcmp(key,name))
         return sd_bus_error_set_const(error,SD_BUS_ERROR_TIMEOUT,"Power service timeout");
@@ -49,7 +50,9 @@ int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *ou
                                       SD_BUS_ERROR_INVALID_ARGS,"No such property “ActionsInfo”");
     return sd_bus_message_append(out,"aa{sv}",1,2,"Action","s","amdgpu_dpm","Enabled","b",int(conflict));
 }
-int inhibitMock(sd_bus_message *msg,void*,sd_bus_error*) {
+int inhibitMock(sd_bus_message *msg,void*,sd_bus_error *error) {
+    if (const char *name=inhibitError.exchange(nullptr))
+        return sd_bus_error_set_const(error,name,"Inhibit failed");
     return sd_bus_reply_method_return(msg,"h",STDOUT_FILENO);
 }
 static void checkTransitions(Daemon<Fake> &d) {
@@ -438,6 +441,54 @@ int main() {
         api=Api::current;
         d.refresh();
     }
+    // Read the same AC0 fixture as Device, including the final power check
+    // after committing a limit. A failed check must also undo that limit.
+    d.dev.readAc=[] { return Device{}.online(); };
+    for (bool late:{false,true}) {
+        sleepSignal(true);
+        const auto count=d.dev.writes;
+        if (late) d.dev.onActive=[] { atomicFile("AC0/online",""); };
+        else atomicFile("AC0/online","");
+        sleepSignal(false);
+        CHECK(d.retry && d.attempts==1 && d.inhibitor<0 && d.dev.s==stock && !d.dev.r);
+        CHECK((d.dev.writes!=count)==late);
+        atomicFile("AC0/online",late ? "0\n" : "1\n");
+        battery=late;
+        selected=1;
+        fire(d.retry);
+        CHECK(!d.retry && !d.attempts && !d.paused);
+        CHECK(d.dev.s==(late ? stock : State{"manual",600,2000}));
+        atomicFile("AC0/online","1\n");
+        battery=false;
+        selected=0;
+        d.refresh();
+    }
+    // Inhibit timeouts share the recovery budget. Permission errors must
+    // stop immediately, even when a previous timeout was retryable.
+    sleepSignal(true);
+    const auto beforeInhibit=d.dev.writes;
+    inhibitError=SD_BUS_ERROR_NO_REPLY;
+    sleepSignal(false);
+    CHECK(!inhibitError && d.retry && d.attempts==1 && d.inhibitor<0 && d.dev.writes==beforeInhibit);
+    selected=1;
+    fire(d.retry);
+    CHECK(!d.retry && !d.attempts && d.inhibitor>=0 && d.dev.s.high==2000);
+    sleepSignal(true);
+    const auto beforeDenial=d.dev.writes;
+    atomicFile("AC0/online","");
+    sleepSignal(false);
+    CHECK(d.retry && d.attempts==1);
+    atomicFile("AC0/online","1\n");
+    inhibitError=SD_BUS_ERROR_TIMEOUT;
+    fire(d.retry);
+    CHECK(!inhibitError && d.retry && d.attempts==2 && d.inhibitor<0);
+    inhibitError=SD_BUS_ERROR_ACCESS_DENIED;
+    fire(d.retry);
+    CHECK(!inhibitError && !d.retry && !d.attempts && d.inhibitor<0 && d.dev.writes==beforeDenial);
+    CHECK(GpuStatus::decode(readText(statusPath)).state==GpuState::error);
+    d.dev.readAc=nullptr;
+    selected=0;
+    d.refresh();
     enum class DuringReadRetry { exhausted, dpm, denied, disagreement, unplug, sleep, edit, foreign };
     for (auto path:{DuringReadRetry::exhausted,DuringReadRetry::dpm,DuringReadRetry::denied,
                     DuringReadRetry::disagreement,DuringReadRetry::unplug,DuringReadRetry::sleep,

@@ -29,5 +29,6 @@ struct Fake {
     void clear() {r.reset();}
     std::string id(){return "card";}
     State state(){return s;}
-    bool online(){return ac;}
+    bool (*readAc)()=nullptr;
+    bool online(){return readAc ? readAc() : ac;}
 };
