@@ -47,7 +47,7 @@
 ```sh
 sudo apt install ./dist/px13-driver_0.1.2_amd64.deb \
   ./dist/px13-battery_0.1.16_amd64.deb \
-  ./dist/px13-gpu_0.2.14_amd64.deb \
+  ./dist/px13-gpu_0.2.15_amd64.deb \
   ./dist/px13-keyboard_0.2.12_amd64.deb \
   ./dist/px13-dial_0.6.9_amd64.deb
 ```
