@@ -215,11 +215,28 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         for (auto *button:levels->buttons()) button->setChecked(levels->id(button)==c.limit);
         levels->setExclusive(true);
     }
-    void complete(bool ok,Config pending,QString message,bool logging=false) {
-        if (ok) saved=observed=pending;
+    struct Expected {
+        Config profile;
+        int threshold=-1; // Disabling restoration and logging alone leave BAT0 untouched.
+        bool temporary=false;
+    };
+    void complete(bool ok,Expected expected,QString message,bool logging=false) {
+        if (ok) saved=observed=expected.profile;
         if (ok && logging && !journal->confirm()) message="Проверьте настройку журнала.";
         finishOperation();
         sample();
+        // The helper's success describes an earlier instant. Even a queued
+        // Reset can already have loaded a different profile by this point.
+        if (ok) {
+            if (!valid) return; // Keep the profile read error.
+            if (observed!=expected.profile)
+                message="Настройки зарядки изменились после записи. Показаны актуальные значения.";
+            else if (expected.threshold>=0) {
+                if (current<0) message="Не удалось подтвердить текущий порог BAT0.";
+                else if (current!=expected.threshold || temporary!=expected.temporary)
+                    message=QString("Режим зарядки изменился после записи. Текущий порог драйвера — %1%.").arg(current);
+            }
+        }
         result->setText(message);
     }
     void request(QString cmd) {
@@ -248,6 +265,8 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         }
         const auto success=cmd=="diagnostics" ? "Настройка журнала сохранена." : saving ? (pending.enabled ? "Порог применён и сохранён." : "Синхронизация и восстановление отключены.")
             : (cmd=="full" ? "Порог изменён на 100%." : "Сохранённый порог применён.");
+        const Expected expected{pending,writesThreshold ? (cmd=="full" ? 100 : pending.limit) : -1,
+                                cmd=="full" && pending.enabled && pending.limit<100};
         beginOperation();
         refresh();
 #ifdef PX13_LOCAL
@@ -256,12 +275,12 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
             if (saving) control.save(pending,saved);
             else if (!logging) control.temporary(cmd=="full",saved);
             if (logging && !journal->saveUser()) throw std::runtime_error("Не удалось сохранить журнал");
-            complete(true,pending,QString("Имитация · ")+success);
+            complete(true,expected,QString("Имитация · ")+success);
         } catch (const std::exception &e) {
-            complete(false,pending,QString::fromUtf8(e.what()));
+            complete(false,expected,QString::fromUtf8(e.what()));
         }
 #else
-        auto *proc=helperProcess([this,pending]{complete(false,pending,"Не удалось запустить pkexec.");});
+        auto *proc=helperProcess([this,expected]{complete(false,expected,"Не удалось запустить pkexec.");});
 #ifndef PX13_FIXTURE
         connect(proc,&QProcess::finished,proc,[saving,pending,cmd](int rc,QProcess::ExitStatus exit){
             if (rc!=0 || exit!=QProcess::NormalExit || cmd=="diagnostics" || (saving && !pending.enabled)) return;
@@ -269,12 +288,12 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         });
 #endif
         result->setText("Ожидание подтверждения прав администратора…");
-        connect(proc,&QProcess::finished,this,[this,pending,success,proc,logging](int rc,QProcess::ExitStatus exit){
+        connect(proc,&QProcess::finished,this,[this,expected,success,proc,logging](int rc,QProcess::ExitStatus exit){
             bool ok=rc==0 && exit==QProcess::NormalExit;
             QString msg=QString::fromUtf8(proc->readAllStandardError()).trimmed().left(250);
             if (rc==126 || rc==127) msg="Доступ не предоставлен.";
             if (msg.isEmpty()) msg="Изменение не подтверждено. Проверьте порог драйвера.";
-            complete(ok,pending,ok ? QString(success) : msg,logging);
+            complete(ok,expected,ok ? QString(success) : msg,logging);
         });
         QStringList args{cmd};
         if (logging) args<<journal->mode();

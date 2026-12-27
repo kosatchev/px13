@@ -96,16 +96,19 @@ int main(int argc,char **argv) {
     page->save();
     waitSaved();
     CHECK(device.threshold()==93 && device.load()==Config{true,93});
+    CHECK(result->text().contains("применён и сохранён"));
     std::ofstream(bat/"present")<<"0";
     page->load();
     logging->click();
     page->save();
     waitSaved();
     CHECK(fs::exists("config/battery-diagnostics") && enabled->isChecked());
+    CHECK(result->text().contains("журнала сохранена"));
     enabled->click();
     page->save();
     waitSaved();
     CHECK(device.load()==Config{false,93} && readLine(thresholdPath)=="93");
+    CHECK(result->text().contains("отключены"));
     // Let the periodic refresh run with a valid uncommitted number in
     // the editor. Hiding or changing focus would implicitly commit it.
     std::ofstream(bat/"present")<<"1";
@@ -159,4 +162,41 @@ int main(int argc,char **argv) {
     CHECK(limit->value()==85 && !page->needsSave() && !keep->isVisible());
     page->save();
     CHECK(logging->isEnabled() && device.load()==Config{true,85} && device.threshold()==85);
+
+    // Let the helper finish its atomic save without delivering the Qt
+    // completion callback. Another writer can already supersede the result.
+    enum class Late { profile, disabled, reset, threshold, unreadable, missing };
+    for (auto change:{Late::profile,Late::disabled,Late::reset,Late::threshold,Late::unreadable,Late::missing}) {
+        device.store({true,80});
+        device.writeThreshold(80);
+        page->load();
+        limit->setValue(93);
+        page->save();
+        CHECK(!logging->isEnabled());
+        clock.restart();
+        while (device.load()!=Config{true,93} && clock.elapsed()<3000) QThread::msleep(5);
+        CHECK(device.load()==Config{true,93} && device.threshold()==93);
+        if (change==Late::unreadable) std::ofstream(configPath)<<"broken";
+        else if (change==Late::missing) std::ofstream(bat/"present")<<"0";
+        else {
+            if (change!=Late::threshold) device.store({change!=Late::disabled,85});
+            if (change!=Late::disabled) device.writeThreshold(85);
+            if (change==Late::reset) page->load();
+        }
+        waitSaved();
+        CHECK(!result->text().contains("применён и сохранён"));
+        if (change==Late::missing) {
+            CHECK(!limit->isEnabled() && result->text().contains("подтвердить текущий порог BAT0"));
+            std::ofstream(bat/"present")<<"1";
+        } else if (change==Late::unreadable) {
+            CHECK(!limit->isEnabled() && result->text().contains("Повреждена"));
+        } else if (change==Late::threshold) {
+            CHECK(result->text().contains("85%") && back->isEnabled());
+            CHECK(device.load()==Config{true,93} && device.threshold()==85);
+        } else {
+            CHECK(result->text().contains("изменились") && !keep->isVisible());
+            CHECK(limit->value()==85 && enabled->isChecked()==(change!=Late::disabled));
+            CHECK(device.load()==Config{change!=Late::disabled,85});
+        }
+    }
 }
