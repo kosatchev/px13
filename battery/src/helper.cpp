@@ -94,15 +94,14 @@ void execute(const Request &r,Device &dev) {
 }
 void watch(Device &dev) {
     dev.identify();
-    Watch observer([]{
+    Watch observer([](WriteNotice &notice){
         try {
             Lock lock;
             Device device;
-            Controller<Device>{device,audit}.importWrite();
-            return true;
+            return Controller<Device>{device,audit}.importWrite(notice);
         } catch (const std::exception &e) {
             audit("stage=error reason=%s",e.what());
-            return false;
+            return ImportResult::retry;
         }
     },[]{
         try {

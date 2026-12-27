@@ -53,6 +53,29 @@ struct ConcurrentWrite : Fake {
     void prepareFull() {Fake::prepareFull(); now=external;}
 };
 int main(){
+    // Retry an unreadable event, then deliver an independent notification
+    // either before or after a successful read of the original event.
+    for (bool full:{false,true}) for (bool early:{false,true})
+    for (int failures:{1,2,4,5}) for (int external:{85,full ? 100 : 90}) {
+        Outage device;
+        device.saved={true,80};
+        device.now=full ? 100 : 90;
+        if (full) device.prepareFull();
+        else device.stageSave(90);
+        Controller<Outage> ctrl{device};
+        WriteNotice first;
+        device.failRead=1;
+        for (int i=0;i<failures;++i) reject([&]{ctrl.importWrite(first);});
+        CHECK(!device.pending() && !device.pendingSave() && !device.writes);
+        device.failRead=0;
+        if (!early) {
+            CHECK(ctrl.importWrite(first)==ImportResult::ambiguous);
+            CHECK(device.saved.limit==80 && !device.full);
+        }
+        device.now=external;
+        CHECK(ctrl.importWrite()==ImportResult::processed);
+        CHECK(device.saved.limit==external && !device.full && !device.writes);
+    }
     // The other writer is independent of our lock and may run during fsync.
     // Even an identical goal must be attributed to the actual writer.
     for (bool full:{false,true}) for (int external:{85,full ? 100 : 90}) {

@@ -35,6 +35,28 @@ struct Config {
     }
 };
 
+// The helper's guard belongs to a notification, not to the next successful
+// read. Claim it under the controller lock before BAT0 can fail a read.
+// A retry keeps the same notice. Later notifications get a new one.
+struct WriteNotice {
+    int savedGoal=0;
+    bool temporary=false;
+    bool claimed=false;
+    template<class IO> void claim(IO &io) {
+        if (claimed) return;
+        if (const int goal=io.pendingSave()) {
+            savedGoal=goal;
+            io.stageSave(0);
+        }
+        if (io.pending()) {
+            temporary=true;
+            io.clearPendingFull();
+        }
+        claimed=true;
+    }
+};
+enum class ImportResult { processed, ambiguous, retry };
+
 // All mutations, including adoption of external writes, share a process lock.
 template<class IO> struct Controller {
     IO &io;
@@ -159,34 +181,24 @@ template<class IO> struct Controller {
         io.stageSave(0);
     }
     // Called only for a write event, never for a startup or a device enumeration.
-    void importWrite() {
+    ImportResult importWrite(WriteNotice &notice) {
+        notice.claim(io);
         auto c=io.load();
-        if (!c.enabled) return;
+        if (!c.enabled) return ImportResult::processed;
         io.identify();
         int value=io.threshold();
-        if (const int goal=io.pendingSave()) {
-            // Consume exactly one event. Later KDE writes, even of the
-            // same value, are independent. Never suppress a different goal.
-            if (value==goal) {
-                require(io.threshold()==value,"Одновременная смена порога");
-                io.stageSave(0);
-                log("stage=watch saved=%d BAT0=%d action=skip-unconfirmed-save",c.limit,value);
-                return;
-            }
-            io.stageSave(0);
-        }
-        if (externalLimit(value)) return;
-        if (value==100 && io.pending()) {
-            // Failed readback only protects the helper's own notification.
-            // A confirmed full charge has a separate, persistent marker.
+        if (externalLimit(value)) return ImportResult::processed;
+        if (value==notice.savedGoal || (value==100 && notice.temporary)) {
+            // inotify can coalesce identical writes. Preserve both the
+            // saved profile and the live threshold until a separate event.
             require(io.threshold()==value,"Одновременная смена порога");
-            io.clearPendingFull();
-            log("stage=watch saved=%d BAT0=100 action=skip-unconfirmed-full",c.limit);
-            return;
+            log("stage=watch saved=%d BAT0=%d action=skip-unconfirmed-%s",c.limit,value,
+                value==notice.savedGoal ? "save" : "full");
+            return ImportResult::ambiguous;
         }
         if (value==100 && io.isFull()) {
             log("stage=watch saved=%d BAT0=100 action=keep-temporary",c.limit);
-            return;
+            return ImportResult::processed;
         }
         Config next{true,value};
         next.encode();
@@ -198,6 +210,11 @@ template<class IO> struct Controller {
             log("stage=watch saved=%d BAT0=%d action=unchanged",c.limit,value);
         }
         if (io.isFull() || io.pending()) io.markFull(false);
+        return ImportResult::processed;
+    }
+    ImportResult importWrite() {
+        WriteNotice notice;
+        return importWrite(notice);
     }
 };
 }
