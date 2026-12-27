@@ -322,6 +322,7 @@ template<class Hardware> struct Daemon {
     }
     void apply(std::string cmd,const std::string &value) {
         require(recovery==Recovery::none || cmd=="logging","Идёт восстановление GPU. Повторите после завершения");
+        require(!sleeping || cmd=="logging","Управление GPU приостановлено до пробуждения");
         if (cmd=="logging") {
             px13::diagnosticsAt(loggingPath,px13::loggingMode(value));
             std::cerr<<"event=logging-"<<value<<'\n';

@@ -391,6 +391,10 @@ int main() {
         sleepSignal(true);
         loginOwner(":1.2","");
         CHECK(d.sleeping && !d.sleepProbe && d.dev.s==stock && d.inhibitor<0);
+        bool denied=false;
+        try {d.apply("save",saveRequest(Config{},d.settings));}
+        catch (const std::runtime_error &) {denied=true;}
+        CHECK(denied && d.settings.mains.enabled && config()==d.settings);
         preparingForSleep=path<2 ? path : -1;
         loginOwner("",":1.3");
         if (path==1) {

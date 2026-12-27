@@ -160,6 +160,16 @@ int main(int argc,char **argv) {
     auto *reset=page->findChild<QPushButton *>("reset");
     require(status && reset && until([&]{return status->text()=="Очистка лимита";}) &&
             !trial->isEnabled() && !reset->isEnabled() && recover->isHidden(),"Recovery still allows changes");
+    balanced->setCurrentIndex(balanced->findData(1500));
+    for (auto state:{GpuState::recovering,GpuState::sleeping,GpuState::stopped}) {
+        atomicFile(statusPath,GpuStatus{state,"Ожидание"}.encode());
+        module->save();
+        module->save();
+        require(ac->isEnabled() && balanced->currentData().toInt()==1500 && module->needsSave() &&
+                note->text().contains("недоступно") && readText("requests")==requests,
+                "Blocked save asked for credentials or lost draft");
+    }
+    balanced->setCurrentIndex(balanced->findData(1850));
     atomicFile(statusPath,GpuStatus{GpuState::conflict,"Profile changed"}.encode());
     page->hide();
     page->show();
@@ -197,6 +207,17 @@ int main(int argc,char **argv) {
     apply();
     require(!module->needsSave() && px13::enabledAt("gpu-logging") && readText("requests")==previous+"L",
             "Logging change was not committed independently");
+    atomicFile(statusPath,GpuStatus{GpuState::recovering,"Очистка лимита"}.encode());
+    logging->click();
+    apply();
+    require(!module->needsSave() && readText("requests")==previous+"LL","Recovery blocked logging alone");
+    balanced->setCurrentIndex(balanced->findData(1650));
+    module->save();
+    require(module->needsSave() && ac->isEnabled(),"Recovery lost a draft");
+    atomicFile(statusPath,GpuStatus{GpuState::ready,"Готово"}.encode());
+    apply();
+    require(!module->needsSave() && config().mains.caps[1]==1650 && readText("requests")==previous+"LLS",
+            "Could not retry after recovery");
     delete module;
     std::cout<<"PASS KCM apply, rejection, readback, duplicate requests, reopen and conflict recovery\n";
 }

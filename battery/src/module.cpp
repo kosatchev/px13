@@ -206,6 +206,20 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         if (busy() || (!valid && (!logging || saving))) return;
         if (logging) cmd=saving ? "save-with-logging" : "diagnostics";
         const Config pending=saving ? draft : saved;
+        // Only requests that write BAT0 require a valid live reading.
+        // Never silently substitute a new snapshot for the one shown.
+        const bool writesThreshold=cmd!="diagnostics" && (!saving || pending.enabled);
+        if (writesThreshold) {
+            try {
+                require(current>=0,"Порог BAT0 недоступен. Дождитесь обновления показаний.");
+                device.identify();
+                require(device.threshold()==current,"Порог BAT0 изменился. Проверьте новое значение.");
+            } catch (const std::exception &e) {
+                sample();
+                result->setText(QString::fromUtf8(e.what()));
+                return;
+            }
+        }
         const auto success=cmd=="diagnostics" ? "Настройка журнала сохранена." : saving ? (pending.enabled ? "Порог применён и сохранён." : "Синхронизация и восстановление отключены.")
             : (cmd=="full" ? "Порог изменён на 100%." : "Сохранённый порог применён.");
         beginOperation();
@@ -240,7 +254,7 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         if (logging) args<<journal->mode();
         if (saving) args<<QString::fromStdString(pending.encode());
         if (cmd!="diagnostics") args<<QString::fromStdString(saved.encode());
-        if (cmd!="diagnostics" && (!saving || pending.enabled)) args<<QString::number(current);
+        if (writesThreshold) args<<QString::number(current);
 #ifdef PX13_FIXTURE
         proc->start(QCoreApplication::applicationDirPath()+"/battery-fixture",args);
 #else
@@ -316,6 +330,7 @@ public:
         actions->addStretch();
         layout->addLayout(actions);
         result=label("");
+        result->setObjectName("result");
         result->setMinimumHeight(result->fontMetrics().lineSpacing()*2);
         QString localMarker;
 #ifdef PX13_LOCAL

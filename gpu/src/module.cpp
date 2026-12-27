@@ -84,10 +84,13 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
         trial->setText(ac ? "Проба от сети на 60 с" : "Проба от батареи на 60 с");
         trial->setEnabled(!busy() && serviceStatus.canTrial());
     }
+    static GpuStatus readStatus() {
+        try {return GpuStatus::decode(readText(statusPath));}
+        catch (...) {return {GpuState::stopped,"Служба PX13 GPU недоступна"};}
+    }
     static Sample sample(Device &device) {
         Sample result;
-        try {result.status=GpuStatus::decode(readText(statusPath));}
-        catch (...) {result.status={GpuState::stopped,"Служба PX13 GPU недоступна"};}
+        result.status=readStatus();
         if (result.status.state==GpuState::conflict) {
             try {result.fileProfile=config();}
             catch (...) {} // Allow an explicit reload to display the read error.
@@ -146,6 +149,22 @@ class Q_DECL_HIDDEN GpuModule final : public px13::SettingsModule {
         if (busy()) return;
         const bool logging=savePage && journal->dirty();
         const bool loggingOnly=logging && draft==saved;
+        // The global Apply action also works while this page is hidden.
+        // Recheck the small status file without probing the GPU itself.
+        if (!loggingOnly) {
+            const auto latest=readStatus();
+            if (!(temporary ? latest.canTrial() : latest.canApply())) {
+                ++generation;
+                serviceStatus=latest;
+                status->setText(QString::fromStdString(latest.text));
+                note->setText(temporary ? "Проба сейчас недоступна." :
+                    "Применение временно недоступно. Ваши изменения остались в редакторе.");
+                trial->setEnabled(false);
+                updateRecovery();
+                monitor();
+                return;
+            }
+        }
         auto pending=draft;
         const int cap=freq->value();
         beginOperation();

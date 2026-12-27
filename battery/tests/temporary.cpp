@@ -3,8 +3,10 @@
 #include <KPluginFactory>
 #include <KCModule>
 #include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QLabel>
 #include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
@@ -64,4 +66,43 @@ int main(int argc,char **argv) {
     CHECK(device.isFull() && device.threshold()==100);
     click(back);
     CHECK(!device.isFull() && device.threshold()==80);
+    auto *result=page->widget()->findChild<QLabel *>("result");
+    auto *logging=page->widget()->findChild<QCheckBox *>("logging");
+    auto *enabled=page->widget()->findChild<QCheckBox *>("enabled");
+    CHECK(result && logging && enabled);
+    auto waitSaved=[&] {
+        QElapsedTimer clock;
+        clock.start();
+        while (page->needsSave() && clock.elapsed()<3000) {
+            app.processEvents();
+            QThread::msleep(5);
+        }
+        CHECK(!page->needsSave() && logging->isEnabled());
+    };
+    limit->setValue(93);
+    device.writeThreshold(85);
+    page->save(); // New reading since the last visible sample.
+    CHECK(result->text().contains("изменился") && logging->isEnabled() && device.threshold()==85);
+    std::ofstream(bat/"present")<<"0";
+    page->save();
+    CHECK(!limit->isEnabled() && limit->value()==93 && logging->isEnabled() && page->needsSave());
+    page->save(); // A second click must never send -1 to the helper.
+    CHECK(result->text().contains("BAT0 недоступен") && logging->isEnabled() && device.load()==Config{true,80});
+    std::ofstream(bat/"present")<<"1";
+    host.show();
+    page->widget()->show();
+    CHECK(limit->isEnabled() && limit->value()==93);
+    page->save();
+    waitSaved();
+    CHECK(device.threshold()==93 && device.load()==Config{true,93});
+    std::ofstream(bat/"present")<<"0";
+    page->load();
+    logging->click();
+    page->save();
+    waitSaved();
+    CHECK(fs::exists("config/battery-diagnostics") && enabled->isChecked());
+    enabled->click();
+    page->save();
+    waitSaved();
+    CHECK(device.load()==Config{false,93} && readLine(thresholdPath)=="93");
 }
