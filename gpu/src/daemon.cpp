@@ -83,7 +83,8 @@ template<class Hardware> struct Daemon {
     sd_event *loop=nullptr;
     sd_device_monitor *monitor=nullptr;
     sd_bus *bus=nullptr;
-    sd_event_source *timer=nullptr,*retry=nullptr;
+    sd_event_source *timer=nullptr,*retry=nullptr,*sleepProbe=nullptr;
+    unsigned probeAttempts=0;
     // Permission to apply a profile and the obligation to finish a
     // transaction are independent. Sleep can suspend the retry timer.
     enum class Recovery { none, release, profile };
@@ -118,6 +119,7 @@ template<class Hardware> struct Daemon {
     ~Daemon() {
         sd_device_monitor_unref(monitor);
         sd_event_source_unref(timer);
+        sd_event_source_unref(sleepProbe);
         clearRetry();
         uninhibit();
         sd_bus_flush_close_unref(bus);
@@ -282,7 +284,11 @@ template<class Hardware> struct Daemon {
         return false;
     }
     void refresh() noexcept {
-        if (retry) return;
+        if (sleeping && probeAttempts && !sleepProbe) {
+            checkSleep();
+            return;
+        }
+        if (retry || (sleeping && recovery!=Recovery::none)) return;
         if (paused) {
             if (!sleeping) report(*paused);
             return;
@@ -410,13 +416,53 @@ template<class Hardware> struct Daemon {
         static_cast<Daemon*>(ctx)->refresh();
         return 0;
     }
+    void cancelSleepProbe() {
+        sleepProbe=sd_event_source_unref(sleepProbe);
+        probeAttempts=0;
+    }
+    void wake() {
+        sleeping=false;
+        if (px13::enabledAt(loggingPath)) std::cerr<<"event=resume\n";
+        if (recovery!=Recovery::none) recover();
+        else refresh();
+    }
+    // A replacement logind may never send the previous owner's wake signal.
+    // Only resume after a positive observation that it is no longer preparing.
+    void checkSleep() noexcept {
+        int preparing=1;
+        if (sd_bus_get_property_trivial(bus,login,loginPath,manager,"PreparingForSleep",nullptr,'b',&preparing)>=0) {
+            cancelSleepProbe();
+            if (!preparing) wake();
+            return;
+        }
+        // Keep this backoff independent of the GPU rollback budget. After
+        // exhaustion a power event or the next logind signal can still help.
+        constexpr unsigned delays[]={1,3,10};
+        if (probeAttempts<std::size(delays)) {
+            const auto delay=delays[probeAttempts++];
+            if (sd_event_add_time_relative(loop,&sleepProbe,CLOCK_BOOTTIME,delay*1000000ULL,10000,
+                [](sd_event_source *,uint64_t,void *ctx){
+                    auto &d=*static_cast<Daemon*>(ctx);
+                    d.sleepProbe=sd_event_source_unref(d.sleepProbe);
+                    d.checkSleep();
+                    return 0;
+                },this)>=0) return;
+        }
+        report({GpuState::sleeping,"Не удалось проверить состояние сна в logind. Управление GPU приостановлено."},true);
+    }
     static int owner(sd_bus_message *msg,void *ctx,sd_bus_error *) {
         auto &d=*static_cast<Daemon*>(ctx);
         const char *name,*old,*next;
         if (sd_bus_message_read(msg,"sss",&name,&old,&next)<=0) return 0;
         if (!strcmp(name,login)) {
             d.uninhibit();
+            d.cancelSleepProbe();
+            if (d.sleeping) {
+                if (*next) d.checkSleep();
+                return 0;
+            }
         }
+        if (d.sleeping) return 0;
         if (*old && !d.paused) d.fault("Сервис питания перезапущен");
         if (*next) d.refresh();
         return 0;
@@ -425,16 +471,13 @@ template<class Hardware> struct Daemon {
         auto &d=*static_cast<Daemon*>(ctx);
         int going;
         if (sd_bus_message_read(msg,"b",&going)<=0) return 0;
-        d.sleeping=going;
+        d.cancelSleepProbe();
         if (going) {
+            d.sleeping=true;
             d.retry=sd_event_source_unref(d.retry);
             d.fault("Сон · управление приостановлено",Failure::sleep);
             d.uninhibit();
-        } else {
-            if (px13::enabledAt(loggingPath)) std::cerr<<"event=resume\n";
-            if (d.recovery!=Recovery::none) d.recover();
-            else d.refresh();
-        }
+        } else if (d.sleeping) d.wake();
         return 0;
     }
     static int quit(sd_event_source *,const signalfd_siginfo *,void *ctx) {

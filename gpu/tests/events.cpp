@@ -8,11 +8,17 @@
 
 std::atomic<bool> battery=false,conflict=false;
 std::atomic<int> selected=1;
+std::atomic<int> preparingForSleep=0;
 enum class Api { current, unknownProperty, invalidArgs, denied, unavailable };
 std::atomic<Api> api=Api::current;
 std::atomic<int> legacyReads=0;
 std::atomic<int> editDuringPowerQuery=-1;
 int property(sd_bus*,const char*,const char*,const char *name,sd_bus_message *out,void*,sd_bus_error *error) {
+    if (!strcmp(name,"PreparingForSleep")) {
+        int preparing=preparingForSleep;
+        if (preparing<0) return sd_bus_error_set_const(error,SD_BUS_ERROR_FAILED,"Unavailable");
+        return sd_bus_message_append(out,"b",preparing);
+    }
     if (!strcmp(name,"OnBattery")) {
         int cap=editDuringPowerQuery.exchange(-1);
         if (cap>=0) {
@@ -118,6 +124,7 @@ int main() {
     };
     static const sd_bus_vtable logind[]={
         SD_BUS_VTABLE_START(0),
+        SD_BUS_PROPERTY("PreparingForSleep","b",property,0,0),
         SD_BUS_METHOD("Inhibit","ssss","h",inhibitMock,SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_VTABLE_END
     };
@@ -372,6 +379,36 @@ int main() {
         check(sd_bus_message_rewind(sig.p,true));
         Daemon<Fake>::sleepEvent(sig.p,&d,nullptr);
     };
+    auto loginOwner=[&](const char *old,const char *next) {
+        Message sig;
+        check(sd_bus_message_new_signal(d.bus,&sig.p,"/org/freedesktop/DBus","org.freedesktop.DBus","NameOwnerChanged"));
+        check(sd_bus_message_append(sig.p,"sss",login,old,next));
+        check(sd_bus_message_seal(sig.p,43,0));
+        check(sd_bus_message_rewind(sig.p,true));
+        Daemon<Fake>::owner(sig.p,&d,nullptr);
+    };
+    for (int path:{0,1,2,3,4}) {
+        sleepSignal(true);
+        loginOwner(":1.2","");
+        CHECK(d.sleeping && !d.sleepProbe && d.dev.s==stock && d.inhibitor<0);
+        preparingForSleep=path<2 ? path : -1;
+        loginOwner("",":1.3");
+        if (path==1) {
+            CHECK(d.sleeping && !d.sleepProbe && d.dev.s==stock);
+            sleepSignal(false);
+        } else if (path>=2) {
+            CHECK(d.sleeping && d.sleepProbe && d.dev.s==stock);
+            if (path==4) {
+                for (int i=0;i<3;i++) fire(d.sleepProbe);
+                CHECK(d.sleeping && !d.sleepProbe && d.dev.s==stock);
+            }
+            preparingForSleep=0;
+            if (path==2) fire(d.sleepProbe);
+            if (path==3) sleepSignal(false);
+            if (path==4) profileSignal("ActiveProfile");
+        }
+        CHECK(!d.sleeping && !d.sleepProbe && !d.probeAttempts && d.dev.s.high==1500 && d.inhibitor>=0);
+    }
     // A changed file is a configuration conflict even if the device is
     // ours. Neither a fresh trial nor sleep can authorize the old profile.
     selected=1;
@@ -442,8 +479,9 @@ int main() {
     d.apply("save",saveRequest(original,config()));
     // A previous file conflict forbids automatic reapplication, but not
     // releasing a new limit that the user explicitly tried to save.
-    enum class DuringRollback { normal, wake, foreign, exhausted };
-    for (auto event:{DuringRollback::normal,DuringRollback::wake,DuringRollback::foreign,DuringRollback::exhausted})
+    enum class DuringRollback { normal, wake, restart, foreign, exhausted };
+    for (auto event:{DuringRollback::normal,DuringRollback::wake,DuringRollback::restart,
+                    DuringRollback::foreign,DuringRollback::exhausted})
     for (int step=0;step<=3;++step) {
         if (!step && event!=DuringRollback::normal) continue;
         auto external=original,requested=original;
@@ -470,11 +508,18 @@ int main() {
             const int count=d.dev.writes;
             d.refresh();
             CHECK(d.dev.writes==count && d.retry);
-            if (event==DuringRollback::wake) {
+            if (event==DuringRollback::wake || event==DuringRollback::restart) {
                 d.dev.failures=1;
                 sleepSignal(true);
                 CHECK(!d.retry && d.inhibitor<0);
-                sleepSignal(false);
+                if (event==DuringRollback::restart) {
+                    preparingForSleep=-1;
+                    loginOwner(":1.3",":1.4");
+                    CHECK(d.sleeping && d.sleepProbe && d.attempts==1 && d.dev.r);
+                    preparingForSleep=0;
+                    fire(d.sleepProbe);
+                    CHECK(!d.sleeping && !d.sleepProbe);
+                } else sleepSignal(false);
                 if (d.retry) fire(d.retry);
             } else if (event==DuringRollback::foreign) {
                 d.dev.s.high=1600;
@@ -488,7 +533,7 @@ int main() {
             } else fire(d.retry);
         }
         CHECK(!d.retry && !d.attempts && d.inhibitor<0 && d.paused);
-        if (event==DuringRollback::normal || event==DuringRollback::wake)
+        if (event==DuringRollback::normal || event==DuringRollback::wake || event==DuringRollback::restart)
             CHECK(d.dev.s==stock && !d.dev.r && readText(statusPath)==conflictStatus);
         const int released=d.dev.writes;
         d.refresh();
