@@ -112,7 +112,13 @@ struct Device {
         int fd=open(thresholdPath.c_str(),O_WRONLY|O_TRUNC|O_NOFOLLOW|O_CLOEXEC);
         require(fd>=0,"Нет доступа к порогу BAT0");
         ssize_t count=write(fd,text.data(),text.size());
-        require(close(fd)==0 && count==ssize_t(text.size()),"Драйвер отклонил порог зарядки");
+        const bool ok=close(fd)==0 && count==ssize_t(text.size());
+        // Mark the end of our write in the observer's own inotify queue.
+        // A read-only close on the private sync file is distinct from a
+        // flush request (writable close) and never changes its contents.
+        const int boundary=open(syncPath.c_str(),O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+        if (boundary>=0) close(boundary);
+        require(ok,"Драйвер отклонил порог зарядки");
     }
 };
 }

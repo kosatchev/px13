@@ -57,6 +57,9 @@ struct WriteNotice {
     int savedGoal=0;
     bool temporary=false;
     bool claimed=false;
+    // A modification followed our own completion marker in the same read.
+    // Consume our guard, but do not assign it to the latest value.
+    bool superseded=false;
     template<class IO> void claim(IO &io) {
         if (claimed) return;
         if (const int goal=io.pendingSave()) {
@@ -210,7 +213,7 @@ template<class IO> struct Controller {
         io.identify();
         int value=io.threshold();
         if (externalLimit(value)) return ImportResult::processed;
-        if (value==notice.savedGoal || (value==100 && notice.temporary)) {
+        if (!notice.superseded && (value==notice.savedGoal || (value==100 && notice.temporary))) {
             // inotify can coalesce identical writes. Preserve both the
             // saved profile and the live threshold until a separate event.
             require(io.threshold()==value,"Одновременная смена порога");

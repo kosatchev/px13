@@ -8,10 +8,12 @@
 #include <syslog.h>
 #endif
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
 #include <sys/file.h>
 #include <csignal>
 #include <iostream>
 #include <optional>
+#include <vector>
 #include <cstring>
 
 namespace battery {
@@ -192,24 +194,37 @@ class Watch {
             },this));
     }
     void receive() {
-        alignas(inotify_event) char buffer[4096];
+        std::vector<char> buffer;
         ssize_t n;
         {
-            // Do not split a helper's truncate and write into two imports.
-            // Both notifications must be queued before consuming its guard.
+            // Snapshot all queued records under the helper's lock. A fixed
+            // buffer can split a guarded write from its completion marker.
             Lock lock;
-            n=read(fd,buffer,sizeof(buffer));
+            int bytes=0;
+            require(ioctl(fd,FIONREAD,&bytes)==0 && bytes>=0 && bytes<=8*1024*1024,
+                    "Ошибка определения размера очереди BAT0");
+            if (!bytes) return;
+            buffer.resize(bytes);
+            n=read(fd,buffer.data(),buffer.size());
             if (n<0 && (errno==EINTR || errno==EAGAIN)) return;
         }
         require(n>0,"Ошибка чтения событий BAT0");
         bool modified=false,detached=false,settings=false,barrier=false;
+        bool helperFinished=false,laterWrite=false;
         for (ssize_t pos=0;pos<n;) {
-            auto *event=reinterpret_cast<const inotify_event*>(buffer+pos);
+            auto *event=reinterpret_cast<const inotify_event*>(buffer.data()+pos);
             require(!(event->mask&IN_Q_OVERFLOW),"Переполнена очередь BAT0");
             if (event->wd==syncWatch && (event->mask&IN_CLOSE_WRITE)) barrier=true;
+            if (event->wd==syncWatch && (event->mask&IN_CLOSE_NOWRITE)) {
+                helperFinished=modified;
+                laterWrite=false;
+            }
             if (event->wd==threshold) {
                 detached|=event->mask&(IN_DELETE_SELF|IN_MOVE_SELF|IN_IGNORED);
-                modified|=event->mask&IN_MODIFY;
+                if (event->mask&IN_MODIFY) {
+                    modified=true;
+                    laterWrite=helperFinished;
+                }
             }
             if (event->wd==config && event->len && diagnosticPath.filename()==event->name)
                 settings=true;
@@ -231,8 +246,8 @@ class Watch {
             report("op=watch stage=detached");
             attach();
         } else if (modified) {
-            // Only a threshold write can enter the existing synchronization path.
-            pending.emplace();
+            // Only the latest value can still be read from BAT0.
+            pending.emplace().superseded=laterWrite;
             failures=0;
             adopt();
             sample("threshold-write");
@@ -265,7 +280,7 @@ public:
         require(fd>=0,"Не удалось создать inotify");
         syncFile=open(syncPath.c_str(),O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
         require(syncFile>=0 && flock(syncFile,LOCK_EX|LOCK_NB)==0,"Ошибка блокировки наблюдателя BAT0");
-        syncWatch=inotify_add_watch(fd,syncPath.c_str(),IN_CLOSE_WRITE);
+        syncWatch=inotify_add_watch(fd,syncPath.c_str(),IN_CLOSE_WRITE|IN_CLOSE_NOWRITE);
         require(syncWatch>=0,"Ошибка синхронизации наблюдателя BAT0");
         config=inotify_add_watch(fd,configPath.parent_path().c_str(),IN_CREATE|IN_DELETE|IN_MOVED_TO|IN_MOVED_FROM);
         if (config<0) report("event=config-watch-unavailable",true);

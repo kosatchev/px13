@@ -16,7 +16,7 @@ run_case() (
     echo 'on 80' >config/battery.conf
     "$ctl" watch >watch.log 2>&1 &
     watcher=$!
-    trap 'kill -TERM "$watcher" || true; wait "$watcher" || true' EXIT
+    trap 'kill -CONT "$watcher" || true; kill -TERM "$watcher" || true; wait "$watcher" || true' EXIT
     await_line() {
         for i in {1..300}; do
             if grep -Fq "$1" "$2"; then return; fi
@@ -26,13 +26,60 @@ run_case() (
         exit 1
     }
     await_line 'watch ready' watch.log
+    if [[ $timing == earlier ]]; then
+        # Replay an independent write of the old value just before our
+        # unconfirmed write. A queue longer than 4 KiB must stay ordered.
+        (
+            flock -x 9
+            echo 80 1<>"$limit"
+            for i in {1..160}; do : >"config/separator-$i"; done
+            if [[ $goal == 100 ]]; then : >temporary-full.pending
+            else echo "on $goal" >temporary-full.save; fi
+            echo "$goal" >"$limit"
+            : <test.lock.sync
+        ) 9<>test.lock
+        await_line 'action=skip-unconfirmed-' watch.log
+        "$ctl" resume 2>resume.log
+        grep -qx 'on 80' config/battery.conf
+        test "$(<"$limit")" = "$goal"
+        test ! -e temporary-full.pending && test ! -e temporary-full.save
+        return
+    fi
     args=(save 'on 90' 'on 80' 80)
     if [[ $goal == 100 ]]; then args=(full 'on 80' 80); fi
+    if [[ $timing == batch && $goal == 90 ]]; then args=(save-with-logging on 'on 90' 'on 80' 80); fi
     "$ctl" "${args[@]}" >save.log 2>&1 &
     saving=$!
     await_line "$goal" "$limit"
+    if [[ $timing == batch || $timing == close ]]; then kill -STOP "$watcher"; fi
     echo 0 >BAT0/present
     if wait "$saving"; then exit 1; fi
+    if [[ $timing == batch || $timing == close ]]; then
+        # Both writes are queued before the observer can read anything.
+        # The failed combined request also rolled back the logging flag.
+        echo 1 >BAT0/present
+        test ! -e config/battery-diagnostics
+        if [[ $timing == batch ]]; then
+            echo "$goal" 1<>"$limit"
+            expected=$goal
+        else
+            : 1<>"$limit"
+            expected=80
+        fi
+        kill -CONT "$watcher"
+        if [[ $timing == batch ]]; then
+            await_line 'action=imported' watch.log
+        else
+            await_line 'action=skip-unconfirmed-' watch.log
+        fi
+        "$ctl" resume 2>resume.log
+        test "$(<"$limit")" = "$goal"
+        grep -qx "on $expected" config/battery.conf
+        test ! -e temporary-full && test ! -e temporary-full.pending && test ! -e temporary-full.save
+        "$ctl" boot 2>boot.log
+        test "$(<"$limit")" = "$expected"
+        return
+    fi
     await_line 'stage=error' watch.log
     if [[ $timing == exhausted ]]; then
         for i in {1..500}; do
@@ -67,7 +114,7 @@ run_case() (
     test "$(<"$limit")" = "$goal"
     test ! -e temporary-full && test ! -e temporary-full.pending && test ! -e temporary-full.save
 )
-for timing in early late different duplicate single exhausted; do
+for timing in earlier batch close early late different duplicate single exhausted; do
     for goal in 90 100; do
         echo "BAT0 goal=$goal timing=$timing"
         run_case "$goal" "$timing"
