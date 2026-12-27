@@ -135,7 +135,28 @@ int main(int argc,char **argv) {
         QThread::msleep(10);
     }
     CHECK(shown->text().endsWith("85%") && limit->hasFocus() && limit->text()=="93%" && page->needsSave());
+    auto *keep=page->widget()->findChild<QPushButton *>("keepDraft");
+    CHECK(keep && keep->isVisible());
+    page->save();
+    CHECK(page->needsSave() && logging->isEnabled() && device.threshold()==85);
+    keep->click();
     page->save();
     waitSaved();
     CHECK(device.threshold()==93 && device.load()==Config{true,93});
+
+    // Cancel an incomplete edit after another window changed the threshold.
+    limit->setFocus();
+    app.processEvents();
+    limit->selectAll();
+    key('9');
+    device.store({true,85});
+    device.writeThreshold(85);
+    QEvent shownAgain(QEvent::Show);
+    QApplication::sendEvent(page->widget(),&shownAgain);
+    CHECK(keep->isVisible() && limit->text()=="9%");
+    limit->clearFocus();
+    app.processEvents();
+    CHECK(limit->value()==85 && !page->needsSave() && !keep->isVisible());
+    page->save();
+    CHECK(logging->isEnabled() && device.load()==Config{true,85} && device.threshold()==85);
 }

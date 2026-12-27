@@ -112,9 +112,32 @@ int main(int argc,char **argv) {
     page->hide();
     page->show();
     app.processEvents();
-    CHECK(box->value()==83 && m->needsSave());
+    auto *keep=page->findChild<QPushButton*>("keepDraft");
+    CHECK(box->value()==83 && m->needsSave() && keep && keep->isVisible());
+    m->save();
+    CHECK(battery::readLine(file)=="on 82" && m->needsSave());
+    keep->click();
+    CHECK(!keep->isVisible() && m->needsSave());
+    // An explicit choice is valid only for the version shown.
+    battery::saveConfig(file,{true,81});
+    m->save();
+    CHECK(battery::readLine(file)=="on 81" && keep->isVisible());
+    keep->click();
     m->save();
     CHECK(battery::readLine(file)=="on 83");
+    for (bool periodic:{false,true}) {
+        box->setValue(93);
+        battery::saveConfig(file,{false,83});
+        if (periodic) sample();
+        m->save();
+        CHECK(keep->isVisible() && m->needsSave() && box->value()==93);
+        CHECK(battery::readLine(file)=="off 83" && text->text().endsWith("83%"));
+        m->load();
+        CHECK(!m->needsSave() && !on->isChecked() && !keep->isVisible());
+        on->click();
+        m->save();
+        CHECK(!m->needsSave() && battery::readLine(file)=="on 83");
+    }
     limit->click();
     m->save();
     CHECK(battery::readLine(file)=="on 85");

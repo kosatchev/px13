@@ -95,25 +95,35 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
 #else
     Device device;
 #endif
-    Config saved,draft;
+    // The profile on disk may change while this draft is being edited.
+    Config saved,draft,observed;
     QCheckBox *enabled;
     QButtonGroup *levels;
     px13::PercentEditor *limit;
     QLabel *capacity,*threshold,*hint,*result;
     QString readError;
     Gauge *gauge;
-    QPushButton *full,*restore;
+    QPushButton *full,*restore,*keep;
     QTimer ticker;
     bool valid=true,temporary=false;
     int current=-1;
 
     bool edited() const { return draft!=saved || limit->editing(); }
     void refresh() {
+        // A cancelled, incomplete spin-box edit reverts to the old value.
+        // With no remaining edits, display the latest profile immediately.
+        if (valid && observed!=saved && !limit->editing() && (draft==saved || draft==observed)) {
+            saved=observed;
+            setDraft(saved);
+        }
+        const bool conflict=valid && observed!=saved;
+        keep->setVisible(conflict);
+        keep->setEnabled(conflict && !busy());
         bool change=valid && !busy();
         enabled->setEnabled(change && (current>=0 || saved.enabled));
         for (auto *button:levels->buttons()) button->setEnabled(change && draft.enabled && current>=0);
         limit->setEnabled(change && draft.enabled && current>=0);
-        const bool ready=change && !edited();
+        const bool ready=change && !edited() && !conflict;
         const ChargeTarget target{saved,temporary};
         full->setVisible(!saved.enabled || saved.limit<100);
         full->setText(saved.enabled ? "100% до перезагрузки" : "Установить 100%");
@@ -121,6 +131,10 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         restore->setVisible(saved.enabled);
         restore->setEnabled(ready && target.canRestore(current));
         if (!valid) hint->setText("Проверьте файл настройки. Автоматическая запись пропущена.");
+        else if (conflict)
+            hint->setText(QString("Настройки изменились. Сохранено %1%, восстановление %2. "
+                                  "Нажмите «Сбросить» для загрузки или «Оставить мой выбор», затем «Применить».")
+                          .arg(observed.limit).arg(observed.enabled ? "включено" : "выключено"));
         else if (current<0) hint->setText(readError.isEmpty() ? QString("Порог BAT0 недоступен.") : readError);
         else if (limit->editing()) hint->setText("Введите порог от 50 до 100% и нажмите «Применить».");
         else if (current<50 && draft==saved && saved.enabled)
@@ -143,16 +157,12 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
     void sample() {
         if (!busy()) {
             try {
-                auto latest=device.load();
-                if (!valid || latest!=saved) {
-                    // A failed read changes availability, not whether the
-                    // user has edited the last successfully loaded profile.
-                    const bool clean=!edited();
+                const auto latest=device.load();
+                if (!valid || latest!=observed) {
+                    observed=latest;
                     valid=true;
-                    saved=latest;
-                    if (clean) showConfig(latest);
-                    result->setText(clean ? "Порог обновлён из системных настроек." :
-                        "Настройки перечитаны. Ваш выбор ещё не применён.");
+                    if (edited()) result->clear();
+                    else result->setText("Порог обновлён из системных настроек.");
                 }
             } catch (const std::exception &e) {
                 valid=false;
@@ -186,7 +196,7 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
             QString("Порог драйвера  %1%").arg(current));
         refresh();
     }
-    void showConfig(Config c) {
+    void setDraft(Config c) {
         draft=c;
         enabled->setChecked(c.enabled);
         QSignalBlocker block(limit);
@@ -194,10 +204,9 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         levels->setExclusive(false);
         for (auto *button:levels->buttons()) button->setChecked(levels->id(button)==c.limit);
         levels->setExclusive(true);
-        refresh();
     }
     void complete(bool ok,Config pending,QString message,bool logging=false) {
-        if (ok) saved=pending;
+        if (ok) saved=observed=pending;
         if (ok && logging && !journal->confirm()) message="Проверьте настройку журнала.";
         finishOperation();
         sample();
@@ -212,11 +221,15 @@ class Q_DECL_HIDDEN BatteryModule final : public px13::SettingsModule {
         // Only requests that write BAT0 require a valid live reading.
         // Never silently substitute a new snapshot for the one shown.
         const bool writesThreshold=cmd!="diagnostics" && (!saving || pending.enabled);
-        if (writesThreshold) {
+        if (cmd!="diagnostics") {
+            if (observed!=saved) return;
             try {
-                require(current>=0,"Порог BAT0 недоступен. Дождитесь обновления показаний.");
-                device.identify();
-                require(device.threshold()==current,"Порог BAT0 изменился. Проверьте новое значение.");
+                if (device.load()!=saved) {sample();return;}
+                if (writesThreshold) {
+                    require(current>=0,"Порог BAT0 недоступен. Дождитесь обновления показаний.");
+                    device.identify();
+                    require(device.threshold()==current,"Порог BAT0 изменился. Проверьте новое значение.");
+                }
             } catch (const std::exception &e) {
                 sample();
                 result->setText(QString::fromUtf8(e.what()));
@@ -327,6 +340,9 @@ public:
         restore->setObjectName("restore");
         actions->addWidget(full);
         actions->addWidget(restore);
+        keep=new QPushButton("Оставить мой выбор");
+        keep->setObjectName("keepDraft");
+        actions->addWidget(keep);
         actions->addStretch();
         layout->addLayout(actions);
         result=label("");
@@ -347,7 +363,13 @@ public:
         connect(levels,&QButtonGroup::idClicked,limit,&QSpinBox::setValue);
         connect(limit,&QSpinBox::valueChanged,this,[this](int n){
             result->clear();
-            showConfig({draft.enabled,n});
+            setDraft({draft.enabled,n});
+            refresh();
+        });
+        connect(keep,&QPushButton::clicked,this,[this]{
+            saved=observed;
+            result->clear();
+            refresh();
         });
         connect(full,&QPushButton::clicked,this,[this]{request("full");});
         connect(restore,&QPushButton::clicked,this,[this]{request("restore");});
@@ -364,14 +386,14 @@ public:
     }
     void readSettings() override {
         result->clear();
-        try {saved=device.load();valid=true;}
+        try {saved=observed=device.load();valid=true;}
         catch (const std::exception &e) {valid=false;result->setText(QString::fromUtf8(e.what()));}
-        showConfig(saved);
+        setDraft(saved);
         sample();
     }
     void defaultSettings() override {
-        if (valid) showConfig({});
-        else refresh();
+        if (valid) setDraft({});
+        refresh();
     }
     void writeSettings() override {
         if (!limit->commitText()) {
