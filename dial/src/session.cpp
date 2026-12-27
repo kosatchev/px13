@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "sessionmonitor.h"
 #include "focus.h"
 #include "profiles.h"
 #include <QDBusContext>
@@ -47,7 +48,7 @@ class Agent final : public QObject, protected QDBusContext {
     }
     int fd=-1;
     QSocketNotifier *watch=nullptr;
-    QTimer retry;
+    SessionMonitor monitor;
     State state=State::Failed;
     bool reported=false;
     bool negotiated=false;
@@ -141,7 +142,6 @@ class Agent final : public QObject, protected QDBusContext {
         }
 #endif
     }
-    bool sleeping=false;
     void closeSocket() {
         portal.close();
         hideMenu();
@@ -155,17 +155,17 @@ class Agent final : public QObject, protected QDBusContext {
         }
         if (fd>=0) close(fd);
         fd=-1;
-        retry.stop();
     }
     void reconnect(int delay=4000) {
         closeSocket();
-        if (!sleeping && settings.enabled) retry.start(delay);
+        if (settings.enabled) monitor.checkAfter(delay);
     }
     bool sendProfile(int selection=0) {
         auto packet=Wire::encode(settings,selection);
         return send(fd,packet.data(),Wire::bytes(packet),MSG_NOSIGNAL)==ssize_t(Wire::bytes(packet));
     }
     void attach() {
+        if (!settings.enabled || fd>=0) return;
         if (!QFileInfo::exists(QCoreApplication::applicationFilePath())) {
             QCoreApplication::quit();
             return;
@@ -183,23 +183,21 @@ class Agent final : public QObject, protected QDBusContext {
         connect(watch,&QSocketNotifier::activated,this,[this] {
             if (!receive()) {
                 if (state==State::Waiting || state==State::Active) update(State::DeviceError);
-                reconnect(state==State::Locked || state==State::Inactive ? 4000 : 10000);
+                closeSocket();
+                if (state==State::Locked || state==State::Inactive || state==State::Sleeping)
+                    monitor.waitForSession();
+                else monitor.checkAfter(10000);
                 return;
             }
         });
     }
-private slots:
-    void sleepChanged(bool sleep) {
-        sleeping=sleep;
-        if (sleep) {closeSocket();update(State::Sleeping);}
-        else reconnect(600);
-    }
 public:
     Agent() {
-        retry.setSingleShot(true);
-        connect(&retry,&QTimer::timeout,this,&Agent::attach);
-        QDBusConnection::systemBus().connect("org.freedesktop.login1","/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager","PrepareForSleep",this,SLOT(sleepChanged(bool)));
+        connect(&monitor,&SessionMonitor::ready,this,&Agent::attach);
+        connect(&monitor,&SessionMonitor::interrupted,this,[this](State reason){
+            closeSocket();
+            update(reason);
+        });
         QDBusConnection::sessionBus().connect({},"/org/freedesktop/DBus/Local",
             "org.freedesktop.DBus.Local","Disconnected",qApp,SLOT(quit()));
     }
@@ -245,11 +243,11 @@ public slots:
         px13::userEvent("dial",settings.enabled ? "Профиль DialPad загружен" : "DialPad выключен");
 #endif
         if (!settings.enabled) {
+            monitor.stop();
             closeSocket();
             QTimer::singleShot(0,qApp,&QCoreApplication::quit);
             return;
         }
-        if (sleeping) return;
         if (fd>=0 && !reopen && sendProfile()) return;
         reconnect(fd>=0 ? 300 : 0);
     }
