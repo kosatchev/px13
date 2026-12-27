@@ -189,7 +189,7 @@ bool blocked(std::istream &cmdline) {
 void checkBoot() {
     std::ifstream cmdline("/proc/cmdline");
     require(blocked(cmdline),"Missing or ambiguous module_blacklist=asus_wmi");
-    require(!fs::exists("/sys/module/asus_wmi") && !Device{}.ready(),
+    require(!fs::exists("/sys/module/asus_wmi") && !fs::exists(thresholdPath),
             "asus_wmi or BAT0 threshold present, invalid experiment");
     require(readLine(bat/"type")=="Battery" && readLine(bat/"present")=="1","BAT0 missing");
 }

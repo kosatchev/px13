@@ -95,6 +95,22 @@ state 80 "on 100"
 state 100 "on 100"
 test ! -e temporary-full
 echo 'on 85' > config/battery.conf
+# An existing attribute does not guarantee a usable initial sample.
+echo 0 > BAT0/present
+(sleep .65; echo 1 > BAT0/present) & ready=$!
+"$ctl" boot
+wait "$ready"
+state 85 "on 85"
+mv BAT0/type held
+(sleep .65; mv held BAT0/type) & ready=$!
+"$ctl" resume 2>ready.log
+wait "$ready"
+grep -q 'before=85 target=85 action=write' ready.log
+: > "$limit"
+(sleep .65; echo 100 > "$limit") & ready=$!
+"$ctl" boot
+wait "$ready"
+state 85 "on 85"
 : > "$limit"
 reject boot 2>unconfirmed.log
 grep -q 'BAT0.*не подтверждён' unconfirmed.log

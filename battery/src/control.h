@@ -124,21 +124,28 @@ template<class IO> struct Controller {
         log("stage=conflict BAT0=%d action=external-out-of-range",value);
         return true;
     }
-    void waitReady() {
-        for (int i=0;i<40 && !io.ready();++i) io.settle();
-        require(io.ready(),"BAT0 не предоставила управление зарядкой за 10 секунд");
+    // The attribute can exist before present, type and the first valid
+    // readback are available. Retry only the initial read, never a write.
+    int waitReady() {
+        for (int i=0;;++i) {
+            try { return io.threshold(); }
+            catch (const std::runtime_error &) {
+                if (i==40) throw;
+                io.settle();
+            }
+        }
     }
     void boot(bool resume=false,int observed=-1,bool continuous=true) {
         Config c=io.load();
         log("stage=config enabled=%d saved=%d",int(c.enabled),c.limit);
         if (!c.enabled) return;
         io.identify();
-        if (observed<0) waitReady();
+        if (observed<0) observed=waitReady();
         io.settle();
         // /run is cleared by a reboot, but survives suspend and service restarts.
         const int current=io.threshold();
-        if (observed>=0 && observed!=current) {
-            log("stage=conflict BAT0=%d action=changed-during-resume",current);
+        if (observed!=current) {
+            log("stage=conflict BAT0=%d action=changed-during-%s",current,resume ? "resume" : "boot");
             return;
         }
         if (externalLimit(current)) return;

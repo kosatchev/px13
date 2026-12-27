@@ -96,9 +96,8 @@ struct Device {
                 readLine(dmi/"product_name")=="ProArt PX13 HN7306EA" &&
                 readLine(dmi/"board_name")=="HN7306EA","Неизвестная модель ноутбука");
     }
-    bool ready() const {return fs::exists(thresholdPath);}
     int threshold() const {
-        require(ready(),"BAT0 не предоставляет порог зарядки");
+        require(fs::exists(thresholdPath),"BAT0 не предоставляет порог зарядки");
         require(readLine(bat/"type")=="Battery" && readLine(bat/"present")=="1",
                 "Не удалось подтвердить наличие BAT0");
         try { return percent(readLine(thresholdPath)); }

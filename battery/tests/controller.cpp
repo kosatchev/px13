@@ -22,9 +22,8 @@ struct Fake {
     int now=100,writes=0,waits=0,reads=0,delay=0;
     bool broken=false,refuse=false,mismatch=false,storeFail=false,other=false,foreign=false;
     void identify() {require(!foreign,"DMI");}
-    bool ready() {return waits>=delay;}
     void settle() {++waits;}
-    int threshold() {++reads;return now;}
+    int threshold() {++reads;require(waits>=delay,"BAT0 unavailable");return now;}
     Config load() {return broken ? Config::parse("on 0") : saved;}
     void store(Config c) {
         if (other) now=90;
@@ -53,6 +52,28 @@ struct ConcurrentWrite : Fake {
     void prepareFull() {Fake::prepareFull(); now=external;}
 };
 int main(){
+    for (bool resume:{false,true}) for (int delay:{0,3,40,41}) {
+        Fake bat;
+        bat.saved={true,80};
+        bat.delay=delay;
+        Controller<Fake> ctrl{bat};
+        auto restore=[&]{ctrl.boot(resume,resume ? ctrl.waitReady() : -1);};
+        if (delay>40) {
+            reject(restore);
+            CHECK(!bat.writes && bat.waits==40 && bat.now==100);
+        } else {
+            restore();
+            CHECK(bat.writes==1 && bat.now==80 && bat.waits==delay+2);
+        }
+    }
+    {
+        struct Changed : Fake {
+            void settle() {Fake::settle();now=85;}
+        } bat;
+        bat.saved={true,80};
+        Controller<Changed>{bat}.boot();
+        CHECK(!bat.writes && bat.now==85);
+    }
     {
         Fake bat;
         bat.saved={true,80};

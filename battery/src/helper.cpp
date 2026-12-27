@@ -55,8 +55,7 @@ void execute(const Request &r,Device &dev) {
     auto sync=Sync::gap;
     if (waking || r.changesThreshold()) {
         dev.identify();
-        if (waking) ctrl.waitReady();
-        observed=dev.threshold();
+        observed=waking ? ctrl.waitReady() : dev.threshold();
         require(r.shown<0 || r.shown==observed,"Порог изменён извне. Обновите страницу");
         if (waking || r.expected.enabled) sync=flushWrites();
         if (sync==Sync::timeout) {
