@@ -10,6 +10,7 @@ name=$(px13_rollback_name)
 mkdir "$stage/$name"
 cp README.md rollback.sh "$stage/$name/"
 if [[ -f ../../dist/$name.tar.gz ]]; then
+    (cd ../../dist && sha256sum -c "$name.tar.gz.sha256")
     tar -xOzf "../../dist/$name.tar.gz" "$name/asus-wmi.ko.zst" > "$stage/$name/asus-wmi.ko.zst"
 else
     cp /lib/modules/7.0.0-56-generic/kernel/drivers/platform/x86/asus-wmi.ko.zst "$stage/$name/"

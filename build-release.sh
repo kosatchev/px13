@@ -16,10 +16,7 @@ case "${1:-}" in
         test "$(dpkg-deb -f "dist/$driver" Version)" = "$(px13_version driver)"
         test "$(dpkg-deb -f "dist/$driver" Architecture)" = amd64
         rollback="$(px13_rollback_name).tar.gz"
-        test -s "dist/$rollback" || {
-            echo 'Missing local stock module archive for rollback' >&2
-            exit 1
-        }
+        (cd dist && sha256sum -c "$rollback.sha256")
         ;;
     *) echo 'Usage: bash build-release.sh [--apps]' >&2; exit 2 ;;
 esac
