@@ -3,7 +3,7 @@ Version: 0.1.17
 Architecture: amd64
 Section: admin
 Priority: optional
-Maintainer: PX13 local build <px13@localhost>
+Maintainer: Dmitry Kosatchev <kosatchev@yandex.com>
 Depends: libc6 (>= 2.38), libstdc++6, libgcc-s1, libsystemd0 (>= 255), systemd, init-system-helpers, dbus, pkexec, systemsettings, qt6-base (>= 6.12), kf6-kcmutils (>= 6.33), kf6-kcoreaddons (>= 6.33)
 Description: ASUS ProArt PX13 BAT0 charge limit settings for KDE neon
  Synchronize the KDE charge limit and restore it at boot and wake.

@@ -3,7 +3,7 @@ Version: 0.2.12
 Architecture: amd64
 Section: kde
 Priority: optional
-Maintainer: PX13 local build <px13@localhost>
+Maintainer: Dmitry Kosatchev <kosatchev@yandex.com>
 Depends: px13-driver (= 0.1.2), libsystemd0 (>= 255), systemd, udev, pkexec, systemsettings, qt6-base (>= 6.12), kf6-kcmutils (>= 6.33), kf6-kcoreaddons (>= 6.33), libc6 (>= 2.38), libstdc++6, libgcc-s1
 Description: Optional keyboard brightness settings for ASUS ProArt PX13
  Select factory levels or edit custom steps for Fn in KDE Plasma 6.

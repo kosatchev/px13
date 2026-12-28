@@ -3,7 +3,7 @@ Version: 0.1.2
 Architecture: amd64
 Section: kernel
 Priority: optional
-Maintainer: PX13 local build <px13@localhost>
+Maintainer: Dmitry Kosatchev <kosatchev@yandex.com>
 Pre-Depends: kmod
 Depends: linux-image-7.0.0-56-generic (= 7.0.0-56.56~24.04.1), linux-modules-7.0.0-56-generic, initramfs-tools
 Conflicts: px13-keyboard (<< 0.2.0)

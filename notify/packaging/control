@@ -3,7 +3,7 @@ Version: 0.1.0
 Architecture: amd64
 Section: kde
 Priority: optional
-Maintainer: PX13 local build <px13@localhost>
+Maintainer: Dmitry Kosatchev <kosatchev@yandex.com>
 Depends: libc6 (>= 2.38), libstdc++6, libgcc-s1, libsystemd0 (>= 255), dbus, qt6-base (>= 6.12)
 Suggests: px13-driver, px13-battery, px13-keyboard, px13-gpu, px13-dial (>= 0.6.11)
 Description: Desktop notifications and module status for ASUS ProArt PX13

@@ -25,7 +25,10 @@ files=()
 for module in driver keyboard battery gpu dial notify; do
     v=$(px13_version "$module")
     pkg="px13-${module}_${v}_amd64.deb"
-    cmp "$module/packaging/control" <(dpkg-deb -f "dist/$pkg")
+    if ! cmp -s "$module/packaging/control" <(dpkg-deb -f "dist/$pkg"); then
+        echo "$pkg differs from $module/packaging/control. Rebuild with bash build-release.sh." >&2
+        exit 1
+    fi
     grep -Fq "./$pkg" docs/INSTALL.md
     files+=("$pkg")
 done

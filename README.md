@@ -25,12 +25,9 @@
 
 ```bash
 bash test.sh
-bash build-release.sh --apps
-bash driver/export-patch.sh
-bash tools/release.sh
 ```
 
-Команды запускаются из корня проекта. Для режима `--apps` нужны проверенный пакет драйвера и архив отката в `dist/`. Для первоначальной сборки драйвера см. [сборку из исходников](docs/BUILD.md). Готовые пакеты и архивы выпуска находятся в `dist/`.
+Для сборки всех шести пакетов выполните `bash build-release.sh`. Чтобы пересобрать только приложения, используйте `bash build-release.sh --apps`. [Инструкция по сборке](docs/BUILD.md) описывает создание архивов выпуска в `dist/`.
 
 - [Проверка драйвера и Fn](keyboard/TESTING.md) · [Проверка GPU](gpu/TESTING.md) · [Проверка DialPad](dial/TESTING.md)
 - [Заряд после выключения](battery/RESEARCH.md) · [Уровни подсветки](keyboard/measurements/README.md) · [Геометрия кольца](dial/RESEARCH.md) · [Замеры GPU](gpu/px13-gpu.md)
