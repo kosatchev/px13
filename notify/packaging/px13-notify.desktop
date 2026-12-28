@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PX13 Notifications
+Name[ru]=Уведомления PX13
+Icon=dialog-information
+OnlyShowIn=KDE;
+TryExec=/usr/libexec/px13-notify
+Exec=/usr/libexec/px13-notify --watch
+Terminal=false

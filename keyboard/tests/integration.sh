@@ -8,10 +8,10 @@ mkdir -p "$TMPDIR" "$HOME"
 work=$(mktemp -d "$TMPDIR/integration.XXXXXX")
 cd "$work"
 source "$project/common/versions.sh"
-for pkg in driver keyboard gpu dial battery; do
+for pkg in driver keyboard gpu dial battery notify; do
     id="${pkg}_$(px13_version "$pkg")"
     file="px13-${id}_amd64.deb"
-    if [[ ! -e "$project/dist/$file" && ($id == gpu_* || $id == dial_* || $id == battery_*) ]]; then
+    if [[ ! -e "$project/dist/$file" && ($id == gpu_* || $id == dial_* || $id == battery_* || $id == notify_*) ]]; then
         if [[ ${PX13_REQUIRE_ALL:-0} == 1 ]]; then echo "Missing $file" >&2; exit 1; fi
         echo "SKIP missing $file"
         continue

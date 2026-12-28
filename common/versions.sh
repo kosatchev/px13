@@ -23,6 +23,13 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
             exit 1
         fi
     done
+    notify=$(px13_version notify)
+    grep -Fq "project(px13notify VERSION $notify " notify/CMakeLists.txt
+    kernel=$(sed -n 's/^Depends: linux-image-\([^ ]*\) .*/\1/p' driver/packaging/control)
+    bios=$(sed -n 's/.*DMI_BIOS_VERSION, "\([^"]*\)".*/\1/p' driver/firmware.h)
+    test -n "$kernel" && test -n "$bios"
+    grep -Fq "PX13_KERNEL=\"$kernel\"" notify/CMakeLists.txt
+    grep -Fq "PX13_BIOS=\"$bios\"" notify/CMakeLists.txt
     driver=$(px13_version driver)
     keyboard=$(px13_version keyboard)
     grep -Fq "Depends: px13-driver (= $driver)," keyboard/packaging/control

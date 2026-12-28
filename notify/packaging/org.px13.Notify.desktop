@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PX13 Module Status
+Name[ru]=PX13 · Состояние модулей
+Comment=View current PX13 problems and their causes
+Comment[ru]=Текущие проблемы PX13 и их причины
+Icon=dialog-information
+TryExec=/usr/libexec/px13-notify
+Exec=/usr/libexec/px13-notify --details
+Terminal=false
+OnlyShowIn=KDE;
+Categories=Qt;KDE;System;Monitor;

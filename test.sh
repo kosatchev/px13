@@ -13,4 +13,5 @@ bash gpu/build.sh
 bash keyboard/packaging/build.sh --check
 bash dial/build.sh
 bash battery/build.sh
+bash notify/build.sh
 echo 'PASS all PX13 application tests'

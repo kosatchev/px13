@@ -23,7 +23,7 @@ case "${1:-}" in
         ;;
     *) echo 'Usage: bash build-release.sh [--apps]' >&2; exit 2 ;;
 esac
-# Check all four pages before creating the first DEB. Each standalone
+# Check all four pages and the notifier before creating the first DEB. Each standalone
 # packager repeats its own suite against the binaries it actually ships.
 bash test.sh
 if [[ ${1:-} != --apps ]]; then bash driver/package.sh; fi
@@ -32,4 +32,5 @@ bash keyboard/rollback/build.sh
 bash battery/packaging/build.sh
 bash dial/packaging/build.sh
 bash gpu/packaging/build.sh
+bash notify/packaging/build.sh
 PX13_REQUIRE_ALL=1 bash keyboard/tests/integration.sh
