@@ -69,6 +69,9 @@ int main(int argc,char **argv) {
     expect({"battery-mismatch"});
     write("run/px13-battery.full");
     expect({});
+    e.batteryInactive=true;
+    expect({"battery-watch"});
+    e.batteryInactive=false;
     CHECK(QFile::remove("fixture/run/px13-battery.full"));
     write(bat+"charge_control_end_threshold","80\n");
     write(bat+"status","Not charging");
@@ -103,6 +106,9 @@ int main(int argc,char **argv) {
         write(gpu,"px13-v1 "+code+"\nok");
         expect({});
     }
+    e.gpuAbsent=true;
+    expect({"gpu-offline"});
+    e.gpuAbsent=false;
     for (QByteArray code:{"error","paused","conflict","stopped"}) {
         write(gpu,"px13-v1 "+code+"\nexample detail\n");
         auto r=inspect(e);

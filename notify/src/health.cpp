@@ -10,7 +10,6 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSysInfo>
-#include <optional>
 
 namespace notify {
 namespace {
@@ -62,7 +61,7 @@ bool validProfile(const QList<QByteArray> &lines) {
     return false;
 }
 
-void checkGpu(Report &r) {
+void checkGpu(Report &r,const Evidence &e) {
     if (!QFileInfo::exists(gpuTool)) return;
     const auto page=QStringLiteral("Откройте «Параметры системы → PX13 → Производительность GPU» и проверьте состояние службы.");
     bool configured=false;
@@ -74,6 +73,11 @@ void checkGpu(Report &r) {
             r.issues.append({"gpu-config","Профиль GPU не читается","Служба не сможет выбрать сохранённые пределы.",page});
             return;
         }
+    }
+    if (configured && e.gpuAbsent) {
+        r.issues.append({"gpu-offline","Служба GPU недоступна",
+            "Включено ограничение частоты, но у org.px13.GPU нет владельца в D-Bus. Прежний статус мог устареть.",page,15000});
+        return;
     }
     const auto raw=readValue(gpuStatus,4096);
     if (raw.isEmpty()) {
@@ -165,6 +169,9 @@ void checkBattery(Report &r,const Evidence &e,bool extension,bool app) {
     }
     const bool full=app && QFileInfo::exists(temporary);
     const battery::ChargeTarget target{saved,full};
+    if (saved.enabled && e.batteryInactive)
+        r.issues.append({"battery-watch","Синхронизация порога остановлена",
+            "Служба px13-battery-watch не активна. Изменения порога из KDE могут не сохраниться.",page,15000});
     if (!extension && !saved.enabled) return;
     const int current=percent(bat+"charge_control_end_threshold");
     if (current<0 || readValue(bat+"present")!="1" || readValue(bat+"type")!="Battery") {
@@ -245,7 +252,7 @@ Report inspect(const Evidence &e) {
         }
     }
     checkBattery(r,e,charge=="Y",app);
-    checkGpu(r);
+    checkGpu(r,e);
     checkDial(r,e);
     if (!expected && !present && !app) r.facts << "Модули PX13 для батареи и подсветки не обнаружены.";
     return r;

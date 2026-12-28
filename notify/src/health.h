@@ -29,6 +29,7 @@ struct Evidence {
     bool kernelVisible=false;
     int dial=-1;
     bool dialWasRunning=false;
+    bool gpuAbsent=false, batteryInactive=false;
     bool consume(const QByteArray &line);
 };
 
