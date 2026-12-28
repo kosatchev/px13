@@ -17,7 +17,7 @@
 
 ## Что удалось проверить по таблице PX13
 
-[Локальный отчёт](../dsdt-check.txt) и [опубликованная бинарная DSDT](https://github.com/asus-linux-drivers/asus-dsdt-tables/blob/main/data/ASUS_ProArt_PX13_HN7306EAC_5db5f363a778) совпали по размеру 78 391 байт, Git blob и SHA-256. В архиве образец подписан HN7306EAC. Совпадение относится к таблице, а не ко всей микропрограмме EC.
+[Локальный отчёт](../keyboard/measurements/dsdt-check.txt) и [опубликованная бинарная DSDT](https://github.com/asus-linux-drivers/asus-dsdt-tables/blob/main/data/ASUS_ProArt_PX13_HN7306EAC_5db5f363a778) совпали по размеру 78 391 байт, Git blob и SHA-256. В архиве образец подписан HN7306EAC. Совпадение относится к таблице, а не ко всей микропрограмме EC.
 
 - SHA-256 DSDT — 5db5f363a778f62f3aaa9825c13f28f08f3157a71aab04b21dbbe4bf28e4afb8.
 - SHA-256 опубликованной расшифровки DSL — 23b5273d3dd90a0d9695ffeb60eb00ff3e246aa7b5eb9eb557d3425b4d0f89aa.
