@@ -25,6 +25,8 @@ install -m 0644 ../driver/upstream/GPL-2.0 "$root/usr/share/doc/px13-gpu/copyrig
 version=$(sed -n 's/^Version: //p' packaging/control)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]
 deb="px13-gpu_${version}_amd64.deb"
+# A shared checkout's default ACL can override umask during staging.
+find "$root" -type d -exec chmod go-w {} +
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"

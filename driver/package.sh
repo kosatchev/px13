@@ -26,6 +26,8 @@ install -m 0644 README.md SECURITY.md "$doc/"
 install -m 0644 upstream/GPL-2.0 "$doc/copyright"
 install -m 0644 build.sh check-abi.sh package.sh test*.c power-state.c *.h upstream.sha256 README.md SECURITY.md "$src/"
 install -m 0644 packaging/{control,preinst,postinst,postrm,test.sh,removal-test.sh} "$src/packaging/"
+# A shared checkout's default ACL can override umask during staging.
+find "$root" -type d -exec chmod go-w {} +
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"

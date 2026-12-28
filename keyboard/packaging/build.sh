@@ -59,6 +59,8 @@ install -m 0644 "$common"/{Journal.cmake,LogMarker.h,JournalEvents.h,JournalPane
 install -m 0644 CMakeLists.txt "$src/"
 install -m 0644 "$category" "$src/"
 deb="${name}_${version}_amd64.deb"
+# A shared checkout's default ACL can override umask during staging.
+find "$root" -type d -exec chmod go-w {} +
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"

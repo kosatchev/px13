@@ -24,6 +24,8 @@ install -m 0644 README.md LOGGING.md log.sh "$root/usr/share/doc/px13-battery/"
 install -m 0644 ../driver/upstream/GPL-2.0 "$root/usr/share/doc/px13-battery/copyright"
 source ../common/versions.sh
 deb="px13-battery_$(px13_version battery)_amd64.deb"
+# A shared checkout's default ACL can override umask during staging.
+find "$root" -type d -exec chmod go-w {} +
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"

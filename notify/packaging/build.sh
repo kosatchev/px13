@@ -18,6 +18,8 @@ install -Dm 0644 packaging/org.px13.Notify.desktop "$root/usr/share/applications
 install -Dm 0644 README.md "$root/usr/share/doc/px13-notify/README.md"
 install -Dm 0644 ../driver/upstream/GPL-2.0 "$root/usr/share/doc/px13-notify/copyright"
 deb="px13-notify_${version}_amd64.deb"
+# A shared checkout's default ACL can override umask during staging.
+find "$root" -type d -exec chmod go-w {} +
 dpkg-deb --root-owner-group --build "$root" "$stage/$deb"
 dpkg-deb -R "$stage/$deb" "$stage/check"
 diff -r "$root" "$stage/check"
