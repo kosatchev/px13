@@ -128,8 +128,13 @@ class Agent final : public QObject, protected QDBusContext {
         if (next!=State::Active && next!=State::Waiting) portal.close();
         if (next!=State::Active) {hideMenu();menu.reset();}
         if (reported && next==state) return;
+        // Report availability only. A gesture that opens or closes the
+        // ring must not generate a broadcast on the session bus.
+        auto availability=[](State s){return s==State::Active ? State::Waiting : s;};
+        const bool changed=!reported || availability(state)!=availability(next);
         reported=true;
         state=next;
+        if (changed) Q_EMIT AvailabilityChanged(int(availability(next)));
 #ifndef PX13_TEST
         // Only state transitions. Never log coordinates, gestures or key sequences.
         switch (state) {
@@ -202,6 +207,8 @@ public:
             "org.freedesktop.DBus.Local","Disconnected",qApp,SLOT(quit()));
     }
     ~Agent() override { closeSocket(); }
+signals:
+    Q_SCRIPTABLE void AvailabilityChanged(int state);
 public slots:
 #ifdef PX13_TEST
     qlonglong OverlayPid() const { return overlay ? overlay->processId() : 0; }
@@ -263,7 +270,8 @@ int main(int argc,char **argv) {
     } else if (args!=QStringList{"--apply"}) return 2;
     auto bus=QDBusConnection::sessionBus();
     Agent agent;
-    if (!bus.registerObject("/DialPad",&agent,QDBusConnection::ExportAllSlots)) return 1;
+    if (!bus.registerObject("/DialPad",&agent,QDBusConnection::ExportAllSlots |
+                            QDBusConnection::ExportScriptableSignals)) return 1;
     if (!bus.registerService(Wire::service)) {
         auto reload=QDBusMessage::createMethodCall(Wire::service,"/DialPad",Wire::service,"Reload");
         return bus.call(reload,QDBus::Block,1500).type()==QDBusMessage::ReplyMessage?0:1;

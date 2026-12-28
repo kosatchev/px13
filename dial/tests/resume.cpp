@@ -20,6 +20,14 @@ constexpr auto login="org.freedesktop.login1";
 constexpr auto path="/org/freedesktop/login1";
 constexpr auto session="/org/freedesktop/login1/session/test";
 
+class Listener final : public QObject {
+    Q_OBJECT
+public:
+    QList<State> events;
+public slots:
+    void changed(int state) { events.append(State(state)); }
+};
+
 class Login final : public QDBusVirtualObject {
 public:
     bool sleeping=true,delay=false,fail=false;
@@ -59,6 +67,9 @@ int main(int argc,char **argv) {
     qputenv("DBUS_SYSTEM_BUS_ADDRESS",address);
     Login service;
     auto bus=QDBusConnection::sessionBus();
+    Listener observer;
+    CHECK(bus.connect(Wire::service,"/DialPad",Wire::service,"AvailabilityChanged",
+                      &observer,SLOT(changed(int))));
     auto next=QDBusConnection::connectToBus(QDBusConnection::SessionBus,"replacement");
     CHECK(next.baseService()!=bus.baseService());
     CHECK(bus.registerVirtualObject(path,&service) && next.registerVirtualObject(path,&service));
@@ -120,13 +131,22 @@ int main(int argc,char **argv) {
     service.sleeping=false;
     CHECK(QProcess::execute(exe,{"--apply"})==0);
     openPad();
+    CHECK(waitFor([&]{return observer.events.contains(State::Waiting);}));
+    observer.events.clear();
+    for (const auto state:{State::Active,State::Waiting}) {
+        CHECK(send(fd,&state,1,MSG_NOSIGNAL)==1);
+        CHECK(waitFor([&]{return status(state);}));
+    }
     suspend();
+    CHECK(waitFor([&]{return observer.events.size()==1;}));
+    CHECK(observer.events.first()==State::Sleeping);
     service.sleeping=false;
     auto wake=QDBusMessage::createSignal(path,"org.freedesktop.login1.Manager","PrepareForSleep");
     CHECK(bus.send(wake<<false));
     openPad();
     // The old four-second loop must not start a worker while locked.
     blocked(State::Locked);
+    CHECK(waitFor([&]{return observer.events.contains(State::Locked);}));
     const auto before=service.reads;
     changed(session,"org.freedesktop.login1.Session","LockedHint",true);
     CHECK(!waitFor(connected,4500) && service.reads==before);
@@ -164,3 +184,4 @@ int main(int argc,char **argv) {
     close(fd);
     close(listener);
 }
+#include "resume.moc"
