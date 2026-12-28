@@ -8,6 +8,7 @@ export QT_QPA_PLATFORM=offscreen
 export HOME="$PWD/build/home" TMPDIR="$PWD/build/tmp"
 mkdir -p "$HOME" "$TMPDIR"
 bash common/versions.sh
+bash tools/test-checksums.sh
 bash benchmarks/test.sh
 bash gpu/build.sh
 bash keyboard/packaging/build.sh --check

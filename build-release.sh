@@ -11,12 +11,12 @@ case "${1:-}" in
         # system copy of asus-wmi. The rollback kit verifies the stock hash.
         source common/versions.sh
         driver="px13-driver_$(px13_version driver)_amd64.deb"
-        (cd dist && sha256sum -c "$driver.sha256")
+        px13_verify_dist "$driver"
         test "$(dpkg-deb -f "dist/$driver" Package)" = px13-driver
         test "$(dpkg-deb -f "dist/$driver" Version)" = "$(px13_version driver)"
         test "$(dpkg-deb -f "dist/$driver" Architecture)" = amd64
         rollback="$(px13_rollback_name).tar.gz"
-        (cd dist && sha256sum -c "$rollback.sha256")
+        px13_verify_dist "$rollback"
         ;;
     *) echo 'Usage: bash build-release.sh [--apps]' >&2; exit 2 ;;
 esac

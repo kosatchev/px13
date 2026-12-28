@@ -35,7 +35,7 @@ done
 kernel=$(sed -n 's/^Depends: linux-image-\([^ ]*\) .*/\1/p' driver/packaging/control)
 files+=("$(px13_rollback_name).tar.gz" "px13-driver_$(px13_version driver)_$kernel.patch")
 for file in "${files[@]}"; do
-    (cd dist && sha256sum "$file" | cmp - "$file.sha256")
+    px13_verify_dist "$file"
     cp "dist/$file" "$stage/$bundle/"
 done
 cp docs/INSTALL.md "$stage/$bundle/README.md"

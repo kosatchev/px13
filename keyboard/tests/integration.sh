@@ -16,7 +16,7 @@ for pkg in driver keyboard gpu dial battery notify; do
         echo "SKIP missing $file"
         continue
     fi
-    (cd "$project/dist" && sha256sum -c "$file.sha256")
+    px13_verify_dist "$file"
     dpkg-deb -R "$project/dist/$file" "$pkg"
     (cd "$pkg" && find . -type f ! -path './DEBIAN/*' | sort) > "$pkg.files"
 done

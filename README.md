@@ -27,7 +27,7 @@
 bash test.sh
 ```
 
-Для сборки всех шести пакетов выполните `bash build-release.sh`. Чтобы пересобрать только приложения, используйте `bash build-release.sh --apps`. [Инструкция по сборке](docs/BUILD.md) описывает создание архивов выпуска в `dist/`.
+Для сборки всех шести пакетов выполните `bash build-release.sh`. Чтобы пересобрать только приложения, используйте `bash build-release.sh --apps`. [Инструкция по сборке](docs/BUILD.md) описывает извлечение драйвера, комплекта отката и `SHA256SUMS` из архива выпуска, а также создание новых архивов в `dist/`.
 
 - [Проверка драйвера и Fn](keyboard/TESTING.md) · [Проверка GPU](gpu/TESTING.md) · [Проверка DialPad](dial/TESTING.md)
 - [Заряд после выключения](battery/RESEARCH.md) · [Уровни подсветки](keyboard/measurements/README.md) · [Геометрия кольца](dial/RESEARCH.md) · [Замеры GPU](gpu/px13-gpu.md)
