@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ulimit -c 0
+export PATH="$PATH:/usr/sbin"
 export DBUS_SYSTEM_BUS_ADDRESS=disabled: DBUS_SESSION_BUS_ADDRESS=disabled:
 case "${1:-}" in
     "") ;;
